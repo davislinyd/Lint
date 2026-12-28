@@ -12,7 +12,7 @@
 <rect data-graph-role="background" width="2560" height="5112" fill="#ffffff"/>
 <g data-graph-role="background">
 <text x="60" y="62" font-size="30" font-weight="700" fill="#0f172a">Lint：文字偵測 → AI 模型呼叫 → 取代　完整流程圖</text>
-<text x="60" y="96" font-size="15" fill="#475569">macOS 選單列寫作助理 Lint 0.17.0・依 Sources/Lint 與 Sources/LintCore 原始碼整理・Lint 處理文字時不把文字寫進診斷日誌</text>
+<text x="60" y="96" font-size="15" fill="#475569">macOS 選單列寫作助理 Lint 0.17.1・依 Sources/Lint 與 Sources/LintCore 原始碼整理・Lint 處理文字時不把文字寫進診斷日誌</text>
 <text x="60" y="122" font-size="13" fill="#64748b">閱讀方式：① → ⑦ 由上而下；每段內由左而右。六角形是判斷，紅框是拒絕或錯誤，綠框是成功，紫框是外部程序或模型，虛線框是補充說明。</text>
 </g>
 <g data-graph-role="background">

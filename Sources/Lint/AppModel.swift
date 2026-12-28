@@ -140,6 +140,12 @@ final class AppModel: NSObject, NSWindowDelegate {
         return writingRoute == .provider(.localLlama) ? localAI.activity : nil
     }
 
+    // A key-path binding avoids the Swift 6.3 IRGen crash adapting an isolated setter.
+    var selectedProvider: ProviderKind {
+        get { settings.providerKind }
+        set { selectProvider(newValue) }
+    }
+
     /// All source pickers enter here, so outstanding work and the owned server change together.
     func selectProvider(_ kind: ProviderKind) {
         guard kind != settings.providerKind else { return }

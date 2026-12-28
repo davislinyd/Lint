@@ -25,12 +25,7 @@ struct ModelSettingsPane: View {
     @ViewBuilder
     private var providerSection: some View {
         Section {
-            Picker(
-                "來源",
-                selection: Binding(
-                    get: { app.settings.providerKind }, set: app.selectProvider
-                )
-            ) {
+            Picker("來源", selection: Bindable(app).selectedProvider) {
                 ForEach(ProviderKind.allCases) { kind in
                     Text(kind.title).tag(kind)
                 }

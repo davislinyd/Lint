@@ -18,6 +18,11 @@ public enum WritingPromptComposer {
     ) -> String {
         // A tone the task does not offer (native for a translation) is the default one.
         let tone = mode.supportsTone && !mode.accepts(tone) ? WritingTone.preserve : tone
+        if profile == .generalEditor {
+            return GeneralEditorPrompts.compose(
+                mode: mode, tone: tone, customPrompt: customPrompt, translationLanguage: translationLanguage
+            )
+        }
         if case .english(let reader) = profile {
             return EnglishWritingPrompts.compose(
                 mode: mode, tone: tone, customPrompt: customPrompt, reader: reader, translationLanguage: translationLanguage

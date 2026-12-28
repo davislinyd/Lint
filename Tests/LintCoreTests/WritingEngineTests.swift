@@ -112,9 +112,6 @@ final class WritingEngineTests: XCTestCase {
         }
         XCTAssertFalse(pending(.automatic, .available, ready: false, trusted: false))
         XCTAssertFalse(pending(.automatic, .available, ready: true, trusted: false))
-        for kind in [ProviderKind.openai, .openaiCompatible, .anthropic, .gemini] {
-            XCTAssertFalse(pending(kind, .deviceNotEligible, ready: false, trusted: false), "\(kind)")
-        }
     }
 
     func testOnlyPermanentReasonsCountAsPermanent() {
@@ -130,14 +127,10 @@ final class WritingEngineTests: XCTestCase {
 
     func testTheProviderServiceBuildsTheAppleProviderAndRefusesAnUnresolvedChoice() throws {
         let apple = LLMRuntimeConfig(
-            kind: .appleIntelligence, baseURL: ProviderKind.appleIntelligence.defaultBaseURL,
-            model: ProviderKind.appleIntelligence.defaultModel, apiKey: ""
+            kind: .appleIntelligence, model: ProviderKind.appleIntelligence.defaultModel
         )
         XCTAssertEqual(try LLMService().provider(for: apple).id, .appleIntelligence)
-        XCTAssertFalse(ProviderKind.appleIntelligence.requiresAPIKey)
-        XCTAssertFalse(ProviderKind.automatic.requiresAPIKey)
-        var automatic = apple
-        automatic.kind = .automatic
+        let automatic = LLMRuntimeConfig(kind: .automatic, model: apple.model)
         XCTAssertThrowsError(try LLMService().provider(for: automatic)) { error in
             guard case LLMError.unresolvedProvider = error else { return XCTFail("\(error)") }
         }
@@ -158,7 +151,7 @@ final class WritingEngineTests: XCTestCase {
     func testAnExistingUserIsNeverSwitched() {
         // Gemma (managed local AI), a custom -hf model (still `.localLlama`), an OpenAI-compatible
         // endpoint, and an older install that never stored a provider at all.
-        for stored in [ProviderKind.localLlama.rawValue, ProviderKind.openaiCompatible.rawValue, "gemini", "something-unknown"] {
+        for stored in [ProviderKind.localLlama.rawValue, "openaiCompatible", "gemini", "something-unknown"] {
             XCTAssertNil(WritingEngineMigration.migrate(storedProvider: stored, isNewInstall: false), stored)
             XCTAssertNil(WritingEngineMigration.migrate(storedProvider: stored, isNewInstall: true), stored)
         }

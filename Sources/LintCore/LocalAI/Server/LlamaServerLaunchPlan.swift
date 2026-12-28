@@ -28,8 +28,7 @@ public struct LlamaServerLaunchPlan: Equatable, Sendable {
     /// llama-server reads its key from standard input, where `LocalLlamaServerManager` writes it:
     /// on the command line every user could read it and the diagnostic log would record it.
     static let keyArguments = ["--api-key-file", "/dev/stdin"]
-    /// No browser may talk to llama-server: Lint uses URLSession, and other apps go through Lint's
-    /// own API port. Without these b11046 sends back any Origin it is given (measured 2026-10-24).
+    /// No browser may talk to the bundled llama-server. Older builds echoed a supplied Origin.
     /// `lint.invalid` can never be a page's origin.
     static let corsLockdownArguments = ["--no-cors-credentials", "--cors-origins", "http://lint.invalid"]
 
@@ -39,6 +38,19 @@ public struct LlamaServerLaunchPlan: Equatable, Sendable {
     public init(executableURL: URL, arguments: [String]) {
         self.executableURL = executableURL
         self.arguments = arguments
+    }
+
+    /// Follow the effective launch arguments, including an advanced override, until restart.
+    var idleSleepSeconds: Int {
+        for (index, argument) in arguments.enumerated().reversed() {
+            if argument == "--sleep-idle-seconds", index + 1 < arguments.count {
+                return Int(arguments[index + 1]) ?? 0
+            }
+            if argument.hasPrefix("--sleep-idle-seconds=") {
+                return Int(argument.dropFirst("--sleep-idle-seconds=".count)) ?? 0
+            }
+        }
+        return 0
     }
 
     /// - Parameters:
@@ -122,7 +134,7 @@ public struct LlamaServerLaunchPlan: Equatable, Sendable {
     /// Options the "extra arguments" setting may not set, because the server must stay bound to
     /// loopback, ask for Lint's key and answer no browser. These take a value (`--x v` or `--x=v`).
     static let protectedOptions: Set<String> = [
-        "--host", "--api-key", "--api-key-file", "--cors-origins", "--cors-headers", "--cors-methods",
+        "--host", "--port", "--api-key", "--api-key-file", "--cors-origins", "--cors-headers", "--cors-methods",
     ]
     /// The same, for flags that take no value: they must not swallow the token after them.
     static let protectedFlags: Set<String> = ["--cors-credentials", "--no-cors-credentials"]

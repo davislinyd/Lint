@@ -9,13 +9,13 @@ enum HTTPStream {
             let task = Task {
                 do {
                     let (bytes, response) = try await session.bytes(for: request)
-                    if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-                        var body = ""
-                        for try await line in bytes.lines {
-                            body.append(line)
-                            if body.count > 2000 { break }
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        var body = [UInt8]()
+                        for try await byte in bytes {
+                            body.append(byte)
+                            if body.count == 2048 { break }
                         }
-                        throw LLMError.httpStatus(http.statusCode, body)
+                        throw LLMError.httpStatus(http.statusCode, String(decoding: body, as: UTF8.self))
                     }
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }

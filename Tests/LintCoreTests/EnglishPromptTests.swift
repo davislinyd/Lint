@@ -83,7 +83,7 @@ final class EnglishPromptTests: XCTestCase {
         ] {
             XCTAssertTrue(prompt.replacingOccurrences(of: "\n", with: " ").contains(phrase.replacingOccurrences(of: "\n", with: " ")), phrase)
         }
-        XCTAssertEqual(WritingPromptComposer.englishPromptVersion, "english-18")
+        XCTAssertEqual(WritingPromptComposer.englishPromptVersion, "english-19")
     }
 
     func testIdiomaticRewritesWhatIsNotNativeAndKeepsTheWritersVoice() {
@@ -235,9 +235,6 @@ final class EnglishPromptTests: XCTestCase {
         XCTAssertEqual(WritingPromptProfile.for(provider: .automatic), .english(.appleOnDevice), "its preferred engine")
         XCTAssertTrue(WritingPromptProfile.english(.localModel).isEnglish)
         XCTAssertFalse(WritingPromptProfile.standard.isEnglish)
-        for kind in [ProviderKind.openaiCompatible, .openai, .anthropic, .gemini, .chatgptAccount] {
-            XCTAssertEqual(WritingPromptProfile.for(provider: kind), .standard, "\(kind): never measured with the English prompts")
-        }
     }
 
     func testLayoutIsKeptInEveryTaskThatRewritesText() {

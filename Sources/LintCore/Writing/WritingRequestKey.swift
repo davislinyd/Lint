@@ -13,13 +13,15 @@ public struct WritingRequestKey: Equatable, Sendable {
     public let customPrompt: String?
     /// Only a translation reads it.
     public let translationLanguage: TranslationLanguage?
+    public let promptRevision: UInt64
 
     public init(
         source: String,
         mode: WritingMode,
         tone: WritingTone,
         customPrompt: String,
-        translationLanguage: TranslationLanguage = .traditionalChinese
+        translationLanguage: TranslationLanguage = .traditionalChinese,
+        promptRevision: UInt64 = 0
     ) {
         self.source = source
         self.mode = mode
@@ -27,5 +29,6 @@ public struct WritingRequestKey: Equatable, Sendable {
         self.customPrompt = mode == .custom
             ? customPrompt.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         self.translationLanguage = mode == .translate ? translationLanguage : nil
+        self.promptRevision = promptRevision
     }
 }

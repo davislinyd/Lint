@@ -210,8 +210,28 @@ final class WritingPipelineTests: XCTestCase {
         XCTAssertEqual(WritingPipeline.responseTokenLimit(for: long), WritingChunker.estimatedTokens(long) * 4 + 128)
     }
 
+    func testMixedProofreadingRetriesPartialTranslationAndKeepsTheOriginalOnRepeatedDrift() async throws {
+        let source = "客戶說 the pages is missing 兩頁。"
+        let translated = "客戶說 the pages are missing two pages。"
+        let fixed = "客戶說 the pages are missing 兩頁。"
+        XCTAssertTrue(WritingGuardPolicy.guardsLocalModel(mode: .proofread, tone: .preserve, source: source))
+        XCTAssertFalse(WritingGuardPolicy.guardsLocalModel(mode: .translate, tone: .preserve, source: source))
+        XCTAssertFalse(WritingGuardPolicy.guardsLocalModel(mode: .proofread, tone: .native, source: source))
+        for second in [translated, fixed] {
+            var attempts = 0
+            let result = try await WritingPipeline.run(
+                source: source, mode: .proofread, tone: .preserve, systemPrompt: "P", budget: nil
+            ) { _, _ in
+                attempts += 1
+                return attempts == 1 ? translated : second
+            }
+            XCTAssertEqual(result.requests, 2)
+            XCTAssertEqual(result.text, second == fixed ? fixed : source)
+        }
+    }
+
     func testOnlyAProofreadIsToldWhichLanguageTheTextIsIn() async throws {
-        for (mode, expected) in [(WritingMode.proofread, "P\nThe text mixes Chinese and English: change only the English; leave the Chinese exactly as written, and do not translate either part."), (.translate, "P")] {
+        for (mode, expected) in [(WritingMode.proofread, "P\nThe text mixes Chinese and English: fix English grammar in place. Never translate. Keep these Chinese fragments verbatim, in order: 報告已經寄給客戶 | 對方說"), (.translate, "P")] {
             let model = FakeModel { _, piece in piece }
             _ = try await WritingPipeline.run(
                 source: "報告已經寄給客戶，對方說 the file are missing。", mode: mode, tone: .preserve, systemPrompt: "P", budget: nil

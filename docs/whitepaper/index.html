@@ -1,0 +1,1664 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lint 技術白皮書：文字偵測、AI 模型呼叫與取代</title>
+<style>
+  :root {
+    --ink: #0f172a; --body: #334155; --muted: #64748b; --line: #e2e8f0; --soft: #f8fafc;
+    --blue: #2563eb; --green: #16a34a; --red: #dc2626; --amber: #b45309; --violet: #6d28d9;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--body); background: #fff; line-height: 1.75; font-size: 16px;
+    font-family: "PingFang TC", "Noto Sans TC", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 1060px; margin: 0 auto; padding: 48px 28px 96px; }
+  h1 { color: var(--ink); font-size: 34px; line-height: 1.3; margin: 0 0 10px; }
+  h2 { color: var(--ink); font-size: 25px; margin: 56px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  h3 { color: var(--ink); font-size: 19px; margin: 32px 0 8px; }
+  h4 { color: var(--ink); font-size: 16px; margin: 22px 0 6px; }
+  p, li { margin: 8px 0; }
+  a { color: var(--blue); }
+  code, .mono { font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 0.86em; }
+  code { background: #f1f5f9; border-radius: 4px; padding: 1px 5px; color: #1e293b; }
+  pre { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 16px 18px; overflow: auto; line-height: 1.55; font-size: 13.5px; }
+  pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0 18px; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); color: var(--ink); font-weight: 600; }
+  .meta { color: var(--muted); font-size: 14px; margin: 0 0 26px; }
+  .lede { font-size: 17.5px; color: #1e293b; }
+  .callout { border-left: 4px solid var(--blue); background: #eff6ff; padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 16px 0; }
+  .callout.warn { border-color: var(--amber); background: #fffbeb; }
+  .callout.ok { border-color: var(--green); background: #f0fdf4; }
+  .toc { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 14px 22px; columns: 2; column-gap: 36px; font-size: 15px; }
+  .toc ol { margin: 0; padding-left: 20px; }
+  .toc li { break-inside: avoid; margin: 4px 0; }
+  .pill { display: inline-block; font-size: 12.5px; border-radius: 999px; padding: 1px 9px; border: 1px solid var(--line); background: #fff; color: var(--muted); margin-right: 4px; }
+  .steps { counter-reset: s; list-style: none; padding-left: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 38px; }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: 2px; width: 26px; height: 26px; border-radius: 50%; background: #dbeafe; color: #1e40af; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+  figure { margin: 18px 0 8px; }
+  figcaption { color: var(--muted); font-size: 13.5px; margin-top: 6px; }
+  .viewer { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+  .viewer-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px; background: var(--soft); border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .viewer-bar button { font: inherit; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; padding: 3px 11px; cursor: pointer; color: var(--ink); }
+  .viewer-bar button[aria-pressed="true"] { background: #1e293b; color: #fff; border-color: #1e293b; }
+  .viewer-bar .hint { color: var(--muted); margin-left: auto; }
+  .viewer-body { overflow: auto; max-height: 82vh; }
+  .viewer-body svg { display: block; height: auto; }
+  @media (max-width: 760px) { .toc { columns: 1; } main { padding: 28px 16px 64px; } h1 { font-size: 27px; } }
+  @media print {
+    .viewer-bar { display: none; }
+    .viewer-body { max-height: none; overflow: visible; }
+    .viewer-body svg { width: 100% !important; }
+    h2 { break-before: page; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Lint 技術白皮書<br>文字偵測、AI 模型呼叫與取代</h1>
+<p class="meta">對象：想了解 Lint 內部運作的開發者與技術讀者　・　版本：Lint 0.17.0　・　依 <code>Sources/Lint</code> 與 <code>Sources/LintCore</code> 原始碼整理，2026-11-06</p>
+
+<p class="lede">Lint 是 macOS 選單列寫作助理。使用者按熱鍵、點選 chip，或只是在輸入框裡打字，Lint 就從當下的 app 讀出文字，交給 AI 模型校對、改寫或翻譯，再把建議寫回原處。本文依原始碼逐步說明這條路徑：文字怎麼找到、請求送去哪裡、帶什麼 prompt、模型的答案怎麼檢查，以及寫回時怎麼確保只動到使用者看到的那段文字。</p>
+
+<div class="callout">
+<strong>四個設計原則</strong>，後面每一節都會回到它們：
+<ol>
+<li><strong>本機優先</strong>：預設模型跑在 Lint 自己管理的 <code>llama-server</code>（只聽 127.0.0.1，每個 Lint 行程一把隨機金鑰），或 Apple 的裝置端模型；文字不必離開這台 Mac。</li>
+<li><strong>只寫在核對過的文字上</strong>：寫入前確認目標仍是原文，寫入後讀回確認新文字真的出現。</li>
+<li><strong>模型輸出要可預期</strong>：用決定性的規則檢查答案，最多重試一次，失敗時退回安全的結果（例如保留原文）。</li>
+<li><strong>隱私是預設值</strong>：密碼管理員與密碼欄一律不讀；剪貼簿用完即還原；記憶只存雜湊與規則化的模板；診斷日誌不記任何文字。</li>
+</ol>
+</div>
+
+<nav class="toc" aria-label="目錄">
+<ol>
+<li><a href="#overview">架構總覽與流程圖</a></li>
+<li><a href="#trigger">① 觸發</a></li>
+<li><a href="#capture">② 文字偵測與擷取</a></li>
+<li><a href="#prepare">③ 請求準備</a></li>
+<li><a href="#model">④ 模型呼叫</a></li>
+<li><a href="#guard">④-b 輸出檢查</a></li>
+<li><a href="#display">⑤ 結果呈現與使用者動作</a></li>
+<li><a href="#replace">⑥ 取代</a></li>
+<li><a href="#learn">⑦ 學習與觀察</a></li>
+<li><a href="#api">裝置端推論</a></li>
+<li><a href="#security">安全與隱私設計</a></li>
+<li><a href="#constants">常數一覽</a></li>
+<li><a href="#index">原始碼索引</a></li>
+</ol>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="overview">1. 架構總覽與流程圖</h2>
+
+<p>Swift Package 分成兩個 target。<code>Lint</code> 是 app 本體：AppKit／SwiftUI 介面、Accessibility（AX）存取、全域熱鍵、浮動視窗。<code>LintCore</code> 放可單元測試的邏輯：引擎路由、prompt 組合、輸出檢查、取代決策、記憶、Apple Intelligence 與本機模型串流。這樣切的原因是取代與輸出檢查這類「出錯會傷到使用者文字」的決策都是純函式，可以在沒有視窗、沒有 AX 的測試裡逐條釘住。外部相依只有 <code>KeyboardShortcuts</code>（熱鍵）與 <code>GRDB</code>（SQLite），最低 macOS 14。</p>
+
+<table>
+<tr><th>元件</th><th>位置</th><th>職責</th></tr>
+<tr><td><code>SelectionMonitor</code></td><td>Lint/Capture</td><td>即時監看：輪詢焦點欄位，選取或打字停頓後顯示 chip 並預取建議</td></tr>
+<tr><td><code>TextCaptureService</code></td><td>Lint/Capture</td><td>讀文字（AX → 剪貼簿 → 全選）與寫回（取代）</td></tr>
+<tr><td><code>FloatingPanelController</code>／<code>…ViewModel</code></td><td>Lint/UI</td><td>泡泡、chip、完整面板；請求的組裝、串流與回饋</td></tr>
+<tr><td><code>WritingEngineRouter</code></td><td>LintCore/Writing</td><td>決定每個請求送去 Apple Intelligence 或本機模型</td></tr>
+<tr><td><code>LocalAISetupCoordinator</code>／<code>LocalLlamaServerManager</code></td><td>LintCore／Lint</td><td>本機模型的安裝、<code>llama-server</code> 的啟動、健康檢查與停止</td></tr>
+<tr><td><code>WritingPromptComposer</code>／<code>EnglishWritingPrompts</code></td><td>LintCore/Writing</td><td>依任務與語氣組 system prompt</td></tr>
+<tr><td><code>MemoryCoordinator</code></td><td>LintCore/Memory</td><td>把使用者的寫作習慣加進 prompt，並從使用者的動作學習</td></tr>
+<tr><td><code>LLMService</code> 與各 Provider</td><td>LintCore/LLM、AppleIntelligence</td><td>把請求送到模型並轉成串流事件</td></tr>
+<tr><td><code>WritingPipeline</code>／<code>GuardedWriter</code>／<code>WritingOutputGuard</code></td><td>LintCore/Writing</td><td>切塊、檢查答案、重試與退路</td></tr>
+<tr><td><code>ReplaceDecision</code>／<code>ReplaceSpans</code></td><td>LintCore/Capture</td><td>取代時該用哪一招、rich text 要改哪幾段</td></tr>
+<tr><td><code>FieldObserver</code>／<code>FieldSessionTracker</code></td><td>Lint／LintCore</td><td>觀察模式：追蹤建議最後送出了什麼</td></tr>
+</table>
+
+<figure>
+<div class="viewer">
+<div class="viewer-bar" role="toolbar" aria-label="流程圖縮放">
+<span>縮放：</span>
+<button type="button" data-zoom="fit" aria-pressed="true">符合寬度</button>
+<button type="button" data-zoom="0.5" aria-pressed="false">50%</button>
+<button type="button" data-zoom="0.75" aria-pressed="false">75%</button>
+<button type="button" data-zoom="1" aria-pressed="false">100%</button>
+<span class="hint">原尺寸 2560 × 5112；放大後可捲動。同資料夾另有獨立檔 <a href="lint-flow.svg">lint-flow.svg</a></span>
+</div>
+<div class="viewer-body" id="flow">
+<svg id="flow-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 5112" data-quality-profile="standard" font-family="'PingFang TC','Helvetica Neue',Helvetica,Arial,sans-serif">
+<title>Lint 文字偵測、AI 模型呼叫與取代流程</title>
+<style>text{font-family:'PingFang TC','Helvetica Neue',Helvetica,Arial,sans-serif;} text.mono{font-family:'SF Mono',Menlo,Monaco,monospace;} .lbl{paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round;}</style>
+<defs>
+<marker id="arrow-blue" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker>
+<marker id="arrow-red" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker>
+<marker id="arrow-green" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#16a34a"/></marker>
+<marker id="arrow-teal" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#059669"/></marker>
+<marker id="arrow-purple" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#9333ea"/></marker>
+<marker id="arrow-gray" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0 0, 10 3.5, 0 7" fill="#6b7280"/></marker>
+</defs>
+<rect data-graph-role="background" width="2560" height="5112" fill="#ffffff"/>
+<g data-graph-role="background">
+<text x="60" y="62" font-size="30" font-weight="700" fill="#0f172a">Lint：文字偵測 → AI 模型呼叫 → 取代　完整流程圖</text>
+<text x="60" y="96" font-size="15" fill="#475569">macOS 選單列寫作助理 Lint 0.17.0・依 Sources/Lint 與 Sources/LintCore 原始碼整理・Lint 處理文字時不把文字寫進診斷日誌</text>
+<text x="60" y="122" font-size="13" fill="#64748b">閱讀方式：① → ⑦ 由上而下；每段內由左而右。六角形是判斷，紅框是拒絕或錯誤，綠框是成功，紫框是外部程序或模型，虛線框是補充說明。</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="150" width="2500" height="302" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="190" font-size="22" font-weight="700" fill="#1e293b">① 觸發</text>
+<text x="137" y="189" font-size="14" fill="#64748b">什麼時候開始讀文字：即時監看、熱鍵與 chip</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="528" width="2500" height="755" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="568" font-size="22" font-weight="700" fill="#1e293b">② 文字偵測與擷取</text>
+<text x="247" y="567" font-size="14" fill="#64748b">TextCaptureService：先 Accessibility，再剪貼簿，最後才全選</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="1359" width="2500" height="544" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="1399" font-size="22" font-weight="700" fill="#1e293b">③ 請求準備</text>
+<text x="181" y="1398" font-size="14" fill="#64748b">FloatingPanelViewModel：決定送不送、送去哪、帶什麼 prompt</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="1979" width="2500" height="1013" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="2019" font-size="22" font-weight="700" fill="#1e293b">④ 模型呼叫</text>
+<text x="181" y="2018" font-size="14" fill="#64748b">生成策略（檢查／串流）→ 提供者 → 行程歸屬檢查 → llama-server 或 Apple 裝置端模型</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="3068" width="2500" height="461" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="3108" font-size="22" font-weight="700" fill="#1e293b">⑤ 結果呈現與使用者動作</text>
+<text x="313" y="3107" font-size="14" fill="#64748b">泡泡、面板、附註、參考翻譯</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="3605" width="2500" height="936" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="3645" font-size="22" font-weight="700" fill="#1e293b">⑥ 取代</text>
+<text x="137" y="3644" font-size="14" fill="#64748b">TextCaptureService.replaceLast：只寫在核對過的原文上，寫完再讀回確認</text>
+</g>
+<g data-graph-role="background">
+<rect x="30" y="4617" width="2500" height="285" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="56" y="4657" font-size="22" font-weight="700" fill="#1e293b">⑦ 學習與觀察</text>
+<text x="203" y="4656" font-size="14" fill="#64748b">使用者怎麼處理建議，決定下次 prompt 裡帶哪些記憶</text>
+</g>
+<path data-graph-role="edge" data-edge-id="T1-B0" d="M60.0,335.0 L42.0,335.0 L42.0,688.0 L60.0,688.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="T3-B0" d="M732.0,407.0 L732.0,632.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="T4-B0" d="M1008.0,391.0 L1008.0,632.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="T5-B0" d="M1284.0,407.0 L1284.0,632.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="T1-T2" d="M300.0,335.0 L336.0,335.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="B0-D1" d="M180.0,744.0 L180.0,820.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="D1-D2" d="M300.0,872.0 L336.0,871.5" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="D2-P3" d="M576.0,871.5 L612.0,872.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="P3-D4" d="M852.0,872.0 L888.0,871.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="D4-D5" d="M1128.0,871.5 L1164.0,871.5" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="D5-D6" d="M1404.0,871.5 L1440.0,872.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="D6-D7" d="M1680.0,872.0 L1716.0,871.5" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="D7-END" d="M1956.0,871.5 L1992.0,871.5" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="D1-SKIP" d="M180.0,924.0 L180.0,1016.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="D2-SKIP" d="M456.0,915.0 L456.0,1055.5 L300.0,1055.5" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="D4-R4" d="M1008.0,915.0 L1008.0,1008.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="D5-R5" d="M1284.0,915.0 L1284.0,1000.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="D6-R6" d="M1560.0,924.0 L1560.0,1008.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="D7-R7" d="M1836.0,915.0 L1836.0,1008.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="R4-CR" d="M1008.0,1104.0 L1008.0,1168.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="R5-CR" d="M1284.0,1112.0 L1284.0,1168.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="R6-CR" d="M1560.0,1104.0 L1560.0,1168.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="R7-CR" d="M1836.0,1104.0 L1836.0,1168.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="CR-Q0" d="M968.0,1247.0 L968.0,1321.0 L42.0,1321.0 L42.0,1544.5 L60.0,1544.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q0-Q1" d="M300.0,1544.5 L336.0,1544.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q1-Q2" d="M576.0,1544.0 L612.0,1544.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="Q1-Q1N" d="M456.0,1596.0 L456.0,1738.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="Q2-Q3" d="M852.0,1544.0 L888.0,1544.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q3-Q4" d="M1128.0,1544.0 L1164.0,1544.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="Q3-Q3Y" d="M1008.0,1596.0 L1008.0,1738.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="Q4-Q5" d="M1404.0,1544.0 L1440.0,1544.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q4-Q4N" d="M1284.0,1612.0 L1284.0,1730.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="Q4-Q6" d="M1334.0,1476.0 L1334.0,1441.0 L1786.0,1441.0 L1786.0,1463.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q5-Q6" d="M1680.0,1544.5 L1716.0,1544.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q5-Q5A" d="M1560.0,1617.0 L1560.0,1689.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="Q6-Q7" d="M1956.0,1544.0 L1992.0,1544.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="MEM-Q7" d="M2112.0,1728.0 L2112.0,1617.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="Q7-Q8" d="M2232.0,1544.5 L2268.0,1544.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="Q8-M1" d="M2388.0,1608.0 L2388.0,1941.0 L42.0,1941.0 L42.0,2197.0 L60.0,2197.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M1-M2" d="M300.0,2197.0 L336.0,2197.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="M1-S1" d="M180.0,2249.0 L180.0,2383.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="M2-M3" d="M576.0,2197.0 L612.0,2197.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M3-M4" d="M852.0,2197.0 L888.0,2197.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M4-M5" d="M1128.0,2197.0 L1164.0,2197.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M5-M6" d="M1404.0,2197.5 L1440.0,2197.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="M6-M7" d="M1680.0,2197.0 L1716.0,2197.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M7-M8" d="M1956.0,2197.5 L1992.0,2197.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="M8-M9" d="M2232.0,2197.0 L2268.0,2197.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M5-M9" d="M1284.0,2154.0 L1284.0,2039.0 L2438.0,2039.0 L2438.0,2116.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="M7-M9" d="M1836.0,2154.0 L1836.0,2065.0 L2348.0,2065.0 L2348.0,2116.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="M3-M2" d="M652.0,2245.0 L652.0,2331.0 L536.0,2331.0 L536.0,2261.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="M3-P1" d="M762.0,2245.0 L762.0,2601.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M6-P1" d="M1560.0,2253.0 L1560.0,2542.0 L827.0,2542.0 L827.0,2601.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="S1-P1" d="M180.0,2528.0 L180.0,2649.0 L612.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P1-P2" d="M852.0,2649.0 L888.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P2-PG" d="M1128.0,2649.0 L1164.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="PG-P4" d="M1404.0,2649.0 L1440.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P4-P5" d="M1680.0,2649.0 L1716.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P5-P8" d="M1956.0,2649.0 L1992.0,2649.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P1-P6" d="M672.0,2697.0 L672.0,2802.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="M9-OUT" d="M2388.0,2278.0 L2388.0,2827.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="P8-OUT" d="M2232.0,2649.0 L2318.0,2649.0 L2318.0,2827.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="OUT-U1" d="M2388.0,2923.0 L2388.0,3030.0 L42.0,3030.0 L42.0,3244.0 L60.0,3244.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U1-U2" d="M300.0,3244.0 L336.0,3244.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U2-U3" d="M576.0,3244.5 L612.0,3244.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U2-U4" d="M456.0,3288.0 L456.0,3429.0 L612.0,3429.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U3-U5" d="M852.0,3244.5 L888.0,3244.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U4-U5" d="M852.0,3429.0 L1008.0,3429.0 L1008.0,3300.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U5-U6" d="M1128.0,3244.0 L1164.0,3244.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U6-U7" d="M1404.0,3244.0 L1440.0,3244.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U7-U8" d="M1680.0,3244.0 L1716.0,3244.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="U8-U9" d="M1956.0,3244.5 L1992.0,3244.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="U8-U10" d="M1836.0,3201.0 L1836.0,3154.0 L2388.0,3154.0 L2388.0,3188.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="U8-X1" d="M1836.0,3288.0 L1836.0,3567.0 L42.0,3567.0 L42.0,3797.5 L60.0,3797.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X1-X2" d="M300.0,3797.5 L336.0,3798.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="X1-N1" d="M180.0,3841.0 L180.0,4024.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X2-X3" d="M576.0,3798.0 L612.0,3798.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X3-X4" d="M852.0,3798.0 L888.0,3798.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="X3-N3" d="M732.0,3833.0 L732.0,4024.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X4-X5" d="M1128.0,3798.0 L1164.0,3797.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-A1" d="M1238.0,3841.0 L1238.0,4016.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-A2" d="M1278.0,3841.0 L1278.0,3952.0 L1500.0,3952.0 L1500.0,3983.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-A3" d="M1318.0,3841.0 L1318.0,3937.0 L1776.0,3937.0 L1776.0,4008.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-A4" d="M1358.0,3841.0 L1358.0,3922.0 L2052.0,3922.0 L2052.0,4016.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-A5" d="M1398.0,3841.0 L1398.0,3907.0 L2328.0,3907.0 L2328.0,4016.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="X5-F" d="M1194.0,3841.0 L1194.0,3961.0 L1008.0,3961.0 L1008.0,4000.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="A1-X6" d="M1284.0,4112.0 L1284.0,4221.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="A2-X6" d="M1560.0,4145.0 L1560.0,4221.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="A3-X6" d="M1836.0,4120.0 L1836.0,4221.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="A4-X6" d="M2112.0,4112.0 L2112.0,4221.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="A5-X6" d="M2388.0,4112.0 L2388.0,4221.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path data-graph-role="edge" data-edge-id="F-X8" d="M1008.0,4128.0 L1008.0,4205.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X8-NG2" d="M948.0,4333.0 L948.0,4410.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X8-OK" d="M1078.0,4333.0 L1078.0,4375.0 L1224.0,4375.0 L1224.0,4401.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="X6-OK" d="M1334.0,4317.0 L1334.0,4401.0" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<path data-graph-role="edge" data-edge-id="X6-X7" d="M1698.0,4317.0 L1698.0,4393.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X7-NG" d="M1956.0,4449.0 L1992.0,4449.5" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="X6-NG" d="M2162.0,4317.0 L2162.0,4410.0" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<path data-graph-role="edge" data-edge-id="OK-L1" d="M1284.0,4497.0 L1284.0,4579.0 L42.0,4579.0 L42.0,4793.5 L60.0,4793.5" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="L1-L2" d="M300.0,4793.5 L336.0,4794.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="L2-L3" d="M576.0,4794.0 L612.0,4793.5" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="L3-L4" d="M852.0,4793.5 L888.0,4794.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="L4-L5" d="M1128.0,4794.0 L1164.0,4794.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="O1-O2" d="M1680.0,4794.0 L1716.0,4794.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="O2-O3" d="M1956.0,4794.0 L1992.0,4794.0" fill="none" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" stroke-linejoin="round" marker-end="url(#arrow-purple)"/>
+<path data-graph-role="edge" data-edge-id="L4-L6" d="M1008.0,4728.0 L1008.0,4703.0 L2388.0,4703.0 L2388.0,4738.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<path data-graph-role="edge" data-edge-id="O2-L4" d="M1836.0,4850.0 L1836.0,4884.0 L1048.0,4884.0 L1048.0,4860.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<g data-graph-role="node" data-node-id="T1" data-graph-bounds="60.0 254.0 300.0 416.0">
+<rect x="60" y="254" width="240" height="162" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="61" y="255" width="5" height="160" rx="2.5" fill="#93c5fd"/>
+<text x="180.0" y="282" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">即時監看 SelectionMonitor</text>
+<text x="74.0" y="303.0" text-anchor="start" font-size="12" fill="#334155">每 100 ms 輪詢焦點 AX 元素</text>
+<text x="74.0" y="319.5" text-anchor="start" font-size="12" fill="#334155">選取穩定 180 ms → 選取路徑</text>
+<text x="74.0" y="336.0" text-anchor="start" font-size="12" fill="#334155">打字停 500 ms → 游標段落路徑</text>
+<text x="74.0" y="352.5" text-anchor="start" font-size="12" fill="#334155">拉丁字母為主才自動監看</text>
+<text x="74.0" y="369.0" text-anchor="start" font-size="12" fill="#334155">略過 Lint 自己、denylist、</text>
+<text x="74.0" y="385.5" text-anchor="start" font-size="12" fill="#334155">觀察模式學到的「安靜 app」</text>
+<text x="74.0" y="402.0" text-anchor="start" font-size="12" fill="#334155">去空白後 ≥ 8 字才處理</text>
+</g>
+<g data-graph-role="node" data-node-id="T2" data-graph-bounds="336.0 254.0 576.0 416.0">
+<rect x="336" y="254" width="240" height="162" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="337" y="255" width="5" height="160" rx="2.5" fill="#93c5fd"/>
+<text x="456.0" y="282" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">打字中 onTyping</text>
+<text x="350.0" y="303.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">依寫作路由判斷是否暖機</text>
+<text x="350.0" y="336.0" text-anchor="start" font-size="12" fill="#334155">warmUpIfIdle：閒置 &gt; 60 s</text>
+<text x="350.0" y="369.0" text-anchor="start" font-size="12" fill="#334155">→ 送 max_tokens = 1 暖機</text>
+<text x="350.0" y="385.5" text-anchor="start" font-size="12" fill="#334155">同一 system prompt，</text>
+<text x="350.0" y="402.0" text-anchor="start" font-size="12" fill="#334155">讓 llama-server 快取前綴</text>
+</g>
+<g data-graph-role="node" data-node-id="T3" data-graph-bounds="612.0 262.0 852.0 407.0">
+<rect x="612" y="262" width="240" height="145" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="613" y="263" width="5" height="143" rx="2.5" fill="#93c5fd"/>
+<text x="732.0" y="290" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">⌥⌘K 檢查（小泡泡）</text>
+<text x="626.0" y="311.0" text-anchor="start" font-size="12" fill="#334155">首次設定未完成 → 設定視窗</text>
+<text x="626.0" y="327.5" text-anchor="start" font-size="12" fill="#334155">有待用的 chip → 直接用</text>
+<text x="626.0" y="344.0" text-anchor="start" font-size="12" fill="#334155">否則 peek 游標段落</text>
+<text x="626.0" y="360.5" text-anchor="start" font-size="12" fill="#334155">→ peek 選取</text>
+<text x="626.0" y="377.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">→ capture(allowSelectAll)</text>
+<text x="626.0" y="393.5" text-anchor="start" font-size="12" fill="#334155">並解除該 app 的「安靜」</text>
+</g>
+<g data-graph-role="node" data-node-id="T4" data-graph-bounds="888.0 279.0 1128.0 391.0">
+<rect x="888" y="279" width="240" height="112" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="889" y="280" width="5" height="110" rx="2.5" fill="#93c5fd"/>
+<text x="1008.0" y="307" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">點擊 chip</text>
+<text x="902.0" y="328.0" text-anchor="start" font-size="12" fill="#334155">chip：檢查 → 準備中 → 已就緒</text>
+<text x="902.0" y="344.5" text-anchor="start" font-size="11.5" class="mono" fill="#334155">runAutoSuggest(pending)</text>
+<text x="902.0" y="361.0" text-anchor="start" font-size="12" fill="#334155">背景預取已開始，</text>
+<text x="902.0" y="377.5" text-anchor="start" font-size="12" fill="#334155">點外面即收起 chip</text>
+</g>
+<g data-graph-role="node" data-node-id="T5" data-graph-bounds="1164.0 262.0 1404.0 407.0">
+<rect x="1164" y="262" width="240" height="145" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="1165" y="263" width="5" height="143" rx="2.5" fill="#93c5fd"/>
+<text x="1284.0" y="290" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">⌥⌘L 完整面板</text>
+<text x="1178.0" y="311.0" text-anchor="start" font-size="12" fill="#334155">首次設定未完成 → 設定視窗</text>
+<text x="1178.0" y="327.5" text-anchor="start" font-size="11.5" class="mono" fill="#334155">capture(allowSelectAll,</text>
+<text x="1178.0" y="344.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">        focusedField: true)</text>
+<text x="1178.0" y="360.5" text-anchor="start" font-size="12" fill="#334155">讀完文字才 showFull()</text>
+<text x="1178.0" y="377.0" text-anchor="start" font-size="12" fill="#334155">（之後焦點屬於 Lint）</text>
+<text x="1178.0" y="393.5" text-anchor="start" font-size="12" fill="#334155">沒讀到 → 面板供手動輸入</text>
+</g>
+<g data-graph-role="node" data-node-id="CONST" data-graph-bounds="1440.0 254.0 2508.0 416.0">
+<rect x="1440" y="254" width="1068" height="162" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1974.0" y="282" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">計時與數值常數（出自原始碼）</text>
+<text x="1454.0" y="303.0" text-anchor="start" font-size="12" fill="#334155">輪詢 100 ms・清除寬限 450 ms</text>
+<text x="1454.0" y="319.5" text-anchor="start" font-size="12" fill="#334155">選取穩定 180 ms／打字停 500 ms</text>
+<text x="1454.0" y="336.0" text-anchor="start" font-size="12" fill="#334155">最短文字 8 字</text>
+<text x="1454.0" y="352.5" text-anchor="start" font-size="12" fill="#334155">游標段落 ≤ 1000 UTF-16</text>
+<text x="1454.0" y="369.0" text-anchor="start" font-size="12" fill="#334155">全選擷取 ≤ 4000 字</text>
+<text x="1454.0" y="385.5" text-anchor="start" font-size="12" fill="#334155">⌘C 等剪貼簿 ≤ 300 ms</text>
+<text x="1454.0" y="402.0" text-anchor="start" font-size="12" fill="#334155">記憶查詢逾時 150 ms</text>
+<text x="1804.0" y="303.0" text-anchor="start" font-size="12" fill="#334155">面板即時輸出停頓 600 ms</text>
+<text x="1804.0" y="336.0" text-anchor="start" font-size="12" fill="#334155">本機請求逾時 300 s</text>
+<text x="1804.0" y="352.5" text-anchor="start" font-size="12" fill="#334155">啟動等候 ≤ 10 分鐘</text>
+<text x="1804.0" y="369.0" text-anchor="start" font-size="12" fill="#334155">模型閒置釋放 300 s</text>
+<text x="1804.0" y="385.5" text-anchor="start" font-size="12" fill="#334155">context 8192・KV q8_0</text>
+<text x="1804.0" y="402.0" text-anchor="start" font-size="12" fill="#334155">回答上限 max(256, 4t+128)</text>
+<text x="2160.0" y="303.0" text-anchor="start" font-size="12" fill="#334155">取代最多 8 步</text>
+<text x="2160.0" y="319.5" text-anchor="start" font-size="12" fill="#334155">選取重設 ≤ 10 × 50 ms</text>
+<text x="2160.0" y="336.0" text-anchor="start" font-size="12" fill="#334155">寫入讀回再等 200 ms</text>
+<text x="2160.0" y="352.5" text-anchor="start" font-size="12" fill="#334155">rich text 最多 8 段</text>
+<text x="2160.0" y="369.0" text-anchor="start" font-size="12" fill="#334155">觀察模式讀欄位 100 ms</text>
+<text x="2160.0" y="402.0" text-anchor="start" font-size="12" fill="#334155">記憶 ≤ 5 條、≤ 600 字</text>
+</g>
+<g data-graph-role="node" data-node-id="B0" data-graph-bounds="60.0 632.0 1404.0 744.0">
+<rect x="60" y="632" width="1344" height="112" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="61" y="633" width="5" height="110" rx="2.5" fill="#93c5fd"/>
+<text x="732.0" y="660" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">擷取入口：依觸發方式走不同步驟（TextCaptureService）</text>
+<text x="74.0" y="681.0" text-anchor="start" font-size="12" fill="#334155">即時監看：peekAXSelection() → peekAXFocusedSnippet()，只用 Accessibility，不動剪貼簿</text>
+<text x="74.0" y="697.5" text-anchor="start" font-size="12" fill="#334155">⌥⌘K：待用 chip → peekAXFocusedSnippet() → peekAXSelection() → capture(allowSelectAll: true)</text>
+<text x="74.0" y="714.0" text-anchor="start" font-size="12" fill="#334155">⌥⌘L：capture(allowSelectAll: true, focusedField: true)</text>
+<text x="74.0" y="730.5" text-anchor="start" font-size="12" fill="#334155">每條路徑都先檢查 denylist 與密碼欄；沒有輔助功能權限時只剩 ⌘C／⌘A 路徑</text>
+</g>
+<g data-graph-role="node" data-node-id="CRF" data-graph-bounds="1440.0 632.0 2508.0 744.0">
+<rect x="1440" y="632" width="1068" height="112" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1974.0" y="660" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">CaptureResult 帶出的欄位</text>
+<text x="1454.0" y="681.0" text-anchor="start" font-size="12" fill="#334155">text：擷取到的文字</text>
+<text x="1454.0" y="697.5" text-anchor="start" font-size="12" fill="#334155">axElement：可寫回的 AX 元素</text>
+<text x="1454.0" y="714.0" text-anchor="start" font-size="12" fill="#334155">sourceAppPID：來源 app</text>
+<text x="1454.0" y="730.5" text-anchor="start" font-size="12" fill="#334155">selectedRange：UTF-16 範圍</text>
+<text x="1982.0" y="681.0" text-anchor="start" font-size="12" fill="#334155">chipAnchorRange：定位 chip</text>
+<text x="1982.0" y="697.5" text-anchor="start" font-size="12" fill="#334155">usedClipboardFallback</text>
+<text x="1982.0" y="714.0" text-anchor="start" font-size="12" fill="#334155">selectedAll：⌘A 讀整欄</text>
+<text x="1982.0" y="730.5" text-anchor="start" font-size="12" fill="#334155">診斷日誌只記字數與目標</text>
+</g>
+<g data-graph-role="node" data-node-id="D1" data-graph-bounds="60.0 820.0 300.0 924.0">
+<polygon points="78,820 282,820 300,872.0 282,924 78,924 60,872.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="180.0" y="848" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">前景 app 在 denylist？</text>
+<text x="180.0" y="869.0" text-anchor="middle" font-size="12" fill="#57534e">1Password・Bitwarden</text>
+<text x="180.0" y="885.5" text-anchor="middle" font-size="12" fill="#57534e">KeePassXC・Passwords</text>
+<text x="180.0" y="902.0" text-anchor="middle" font-size="12" fill="#57534e">鑰匙圈存取</text>
+</g>
+<g data-graph-role="node" data-node-id="D2" data-graph-bounds="336.0 828.0 576.0 915.0">
+<polygon points="354,828 558,828 576,871.5 558,915 354,915 336,871.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="456.0" y="856" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">焦點是密碼欄？</text>
+<text x="456.0" y="877.0" text-anchor="middle" font-size="12" fill="#57534e">AXSecureTextField</text>
+<text x="456.0" y="893.5" text-anchor="middle" font-size="12" fill="#57534e">或 subrole 含 secure</text>
+</g>
+<g data-graph-role="node" data-node-id="P3" data-graph-bounds="612.0 808.0 852.0 936.0">
+<rect x="612" y="808" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="809" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="836" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">喚醒網頁 AX 樹</text>
+<text x="626.0" y="857.0" text-anchor="start" font-size="12" fill="#334155">Chromium／Electron app</text>
+<text x="626.0" y="873.5" text-anchor="start" font-size="12" fill="#334155">每個 PID 只做一次</text>
+<text x="626.0" y="890.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">AXManualAccessibility</text>
+<text x="626.0" y="906.5" text-anchor="start" font-size="11.5" class="mono" fill="#334155">AXEnhancedUserInterface</text>
+<text x="626.0" y="923.0" text-anchor="start" font-size="12" fill="#334155">原生 app 不動</text>
+</g>
+<g data-graph-role="node" data-node-id="D4" data-graph-bounds="888.0 828.0 1128.0 915.0">
+<polygon points="906,828 1110,828 1128,871.5 1110,915 906,915 888,871.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1008.0" y="856" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">AX 讀得到選取？</text>
+<text x="1008.0" y="877.0" text-anchor="middle" font-size="12" fill="#57534e">kAXSelectedText</text>
+<text x="1008.0" y="893.5" text-anchor="middle" font-size="12" fill="#57534e">去空白後非空</text>
+</g>
+<g data-graph-role="node" data-node-id="D5" data-graph-bounds="1164.0 828.0 1404.0 915.0">
+<polygon points="1182,828 1386,828 1404,871.5 1386,915 1182,915 1164,871.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1284.0" y="856" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">取游標所在段落？</text>
+<text x="1284.0" y="877.0" text-anchor="middle" font-size="12" fill="#57534e">focusedField 模式</text>
+<text x="1284.0" y="893.5" text-anchor="middle" font-size="12" fill="#57534e">（⌥⌘L、⌥⌘K、即時監看）</text>
+</g>
+<g data-graph-role="node" data-node-id="D6" data-graph-bounds="1440.0 820.0 1680.0 924.0">
+<polygon points="1458,820 1662,820 1680,872.0 1662,924 1458,924 1440,872.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1560.0" y="848" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">⌘C 複製出新文字？</text>
+<text x="1560.0" y="869.0" text-anchor="middle" font-size="12" fill="#57534e">快照剪貼簿 → 送 ⌘C</text>
+<text x="1560.0" y="885.5" text-anchor="middle" font-size="12" fill="#57534e">等 changeCount ≤ 300 ms</text>
+<text x="1560.0" y="902.0" text-anchor="middle" font-size="12" fill="#57534e">讀完立刻還原剪貼簿</text>
+</g>
+<g data-graph-role="node" data-node-id="D7" data-graph-bounds="1716.0 828.0 1956.0 915.0">
+<polygon points="1734,828 1938,828 1956,871.5 1938,915 1734,915 1716,871.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1836.0" y="856" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">允許全選？</text>
+<text x="1836.0" y="877.0" text-anchor="middle" font-size="12" fill="#57534e">allowSelectAll，且角色是</text>
+<text x="1836.0" y="893.5" text-anchor="middle" font-size="12" fill="#57534e">TextArea／TextField／Web…</text>
+</g>
+<g data-graph-role="node" data-node-id="END" data-graph-bounds="1992.0 832.0 2232.0 911.0">
+<rect x="1992" y="832" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="2112.0" y="860" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">找不到可檢查的文字</text>
+<text x="2112.0" y="881.0" text-anchor="middle" font-size="12" fill="#7f1d1d">泡泡提示：請先選取，</text>
+<text x="2112.0" y="897.5" text-anchor="middle" font-size="12" fill="#7f1d1d">或把游標放進輸入框</text>
+</g>
+<g data-graph-role="node" data-node-id="SKIP" data-graph-bounds="60.0 1016.0 300.0 1095.0">
+<rect x="60" y="1016" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="180.0" y="1044" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">略過，不讀取</text>
+<text x="180.0" y="1065.0" text-anchor="middle" font-size="12" fill="#7f1d1d">不擷取、不取代</text>
+<text x="180.0" y="1081.5" text-anchor="middle" font-size="12" fill="#7f1d1d">日誌只記 app ID</text>
+</g>
+<g data-graph-role="node" data-node-id="R4" data-graph-bounds="888.0 1008.0 1128.0 1104.0">
+<rect x="888" y="1008" width="240" height="96" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="889" y="1009" width="5" height="94" rx="2.5" fill="#22d3ee"/>
+<text x="1008.0" y="1036" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">AX 選取</text>
+<text x="902.0" y="1057.0" text-anchor="start" font-size="12" fill="#164e63">text ＋ AXUIElement</text>
+<text x="902.0" y="1073.5" text-anchor="start" font-size="12" fill="#164e63">PID ＋ selectedRange</text>
+<text x="902.0" y="1090.0" text-anchor="start" font-size="12" fill="#164e63">（UTF-16 CFRange）</text>
+</g>
+<g data-graph-role="node" data-node-id="R5" data-graph-bounds="1164.0 1000.0 1404.0 1112.0">
+<rect x="1164" y="1000" width="240" height="112" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="1165" y="1001" width="5" height="110" rx="2.5" fill="#22d3ee"/>
+<text x="1284.0" y="1028" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">游標所在段落</text>
+<text x="1178.0" y="1049.0" text-anchor="start" font-size="12" fill="#164e63">讀 AXValue 全文</text>
+<text x="1178.0" y="1065.5" text-anchor="start" font-size="12" fill="#164e63">以換行切出游標那段</text>
+<text x="1178.0" y="1082.0" text-anchor="start" font-size="12" fill="#164e63">≤ 1000 UTF-16、≥ 8 字</text>
+<text x="1178.0" y="1098.5" text-anchor="start" font-size="12" fill="#164e63">range = 段落・anchor = 游標</text>
+</g>
+<g data-graph-role="node" data-node-id="R6" data-graph-bounds="1440.0 1008.0 1680.0 1104.0">
+<rect x="1440" y="1008" width="240" height="96" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="1441" y="1009" width="5" height="94" rx="2.5" fill="#22d3ee"/>
+<text x="1560.0" y="1036" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">剪貼簿擷取</text>
+<text x="1454.0" y="1057.0" text-anchor="start" font-size="12" fill="#164e63">usedClipboardFallback</text>
+<text x="1454.0" y="1073.5" text-anchor="start" font-size="12" fill="#164e63">沒有 AX 元素可寫回</text>
+<text x="1454.0" y="1090.0" text-anchor="start" font-size="12" fill="#164e63">取代時改用 ⌘C 核對</text>
+</g>
+<g data-graph-role="node" data-node-id="R7" data-graph-bounds="1716.0 1008.0 1956.0 1104.0">
+<rect x="1716" y="1008" width="240" height="96" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="1717" y="1009" width="5" height="94" rx="2.5" fill="#22d3ee"/>
+<text x="1836.0" y="1036" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">⌘A ⌘C 讀整欄</text>
+<text x="1730.0" y="1057.0" text-anchor="start" font-size="12" fill="#164e63">→ 鍵收合選取</text>
+<text x="1730.0" y="1073.5" text-anchor="start" font-size="12" fill="#164e63">≤ 4000 字</text>
+<text x="1730.0" y="1090.0" text-anchor="start" font-size="12" fill="#164e63">selectedAll = true</text>
+</g>
+<g data-graph-role="node" data-node-id="CR" data-graph-bounds="888.0 1168.0 1956.0 1247.0">
+<rect x="888" y="1168" width="1068" height="79" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="889" y="1169" width="5" height="77" rx="2.5" fill="#22d3ee"/>
+<text x="1422.0" y="1196" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">CaptureResult → lastCapture（adoptCapture）</text>
+<text x="902.0" y="1217.0" text-anchor="start" font-size="12" fill="#164e63">取代時要寫回的欄位、範圍與來源 app 都記在這裡；建議出現之前不再重讀 AX（Lint 取得焦點後 AX 會指向自己）</text>
+<text x="902.0" y="1233.5" text-anchor="start" font-size="12" fill="#164e63">定位：AX 游標框 → 估算文字尾端 → 最後一次滑鼠放開點，泡泡與 chip 一律停在欄位外</text>
+</g>
+<g data-graph-role="node" data-node-id="Q0" data-graph-bounds="60.0 1472.0 300.0 1617.0">
+<rect x="60" y="1472" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="61" y="1473" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="180.0" y="1500" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">觸發分流</text>
+<text x="74.0" y="1521.0" text-anchor="start" font-size="12" fill="#334155">即時監看 → beginPrefetch</text>
+<text x="74.0" y="1537.5" text-anchor="start" font-size="12" fill="#334155">（背景，chip「準備中」）</text>
+<text x="74.0" y="1554.0" text-anchor="start" font-size="12" fill="#334155">⌥⌘K／chip → runAutoSuggest</text>
+<text x="74.0" y="1570.5" text-anchor="start" font-size="12" fill="#334155">→ 小泡泡</text>
+<text x="74.0" y="1587.0" text-anchor="start" font-size="12" fill="#334155">⌥⌘L → runStream → 面板</text>
+<text x="74.0" y="1603.5" text-anchor="start" font-size="12" fill="#334155">⌥⌘K 與預取用 reasoning low</text>
+</g>
+<g data-graph-role="node" data-node-id="Q1" data-graph-bounds="336.0 1492.0 576.0 1596.0">
+<polygon points="354,1492 558,1492 576,1544.0 558,1596 354,1596 336,1544.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="456.0" y="1520" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">有英文可校對？</text>
+<text x="456.0" y="1541.0" text-anchor="middle" font-size="12" fill="#57534e">hasNoEnglish：校對且</text>
+<text x="456.0" y="1557.5" text-anchor="middle" font-size="12" fill="#57534e">非 native 語氣才檢查</text>
+<text x="456.0" y="1574.0" text-anchor="middle" font-size="12" fill="#57534e">無英文或拉丁系外語 → 否</text>
+</g>
+<g data-graph-role="node" data-node-id="Q2" data-graph-bounds="612.0 1463.0 852.0 1625.0">
+<rect x="612" y="1463" width="240" height="162" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="1464" width="5" height="160" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="1491" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">決定語氣 tone</text>
+<text x="626.0" y="1512.0" text-anchor="start" font-size="12" fill="#334155">選單語氣；校對時觀察模式</text>
+<text x="626.0" y="1528.5" text-anchor="start" font-size="12" fill="#334155">學到的 app 慣用語氣優先</text>
+<text x="626.0" y="1545.0" text-anchor="start" font-size="12" fill="#334155">WritingTone.effective：</text>
+<text x="626.0" y="1561.5" text-anchor="start" font-size="12" fill="#334155">中文・其他文字・其他語言</text>
+<text x="626.0" y="1578.0" text-anchor="start" font-size="12" fill="#334155">→ native 系列（寫成英文）</text>
+<text x="626.0" y="1594.5" text-anchor="start" font-size="12" fill="#334155">中英混合依設定：全英文</text>
+<text x="626.0" y="1611.0" text-anchor="start" font-size="12" fill="#334155">或保留其他語言只改英文</text>
+</g>
+<g data-graph-role="node" data-node-id="Q3" data-graph-bounds="888.0 1492.0 1128.0 1596.0">
+<polygon points="906,1492 1110,1492 1128,1544.0 1110,1596 906,1596 888,1544.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1008.0" y="1520" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">已有同一請求的預取？</text>
+<text x="1008.0" y="1541.0" text-anchor="middle" font-size="12" fill="#57534e">WritingRequestKey =</text>
+<text x="1008.0" y="1557.5" text-anchor="middle" font-size="12" fill="#57534e">原文＋模式＋語氣</text>
+<text x="1008.0" y="1574.0" text-anchor="middle" font-size="12" fill="#57534e">＋自訂 prompt＋翻譯語言</text>
+</g>
+<g data-graph-role="node" data-node-id="Q4" data-graph-bounds="1164.0 1476.0 1404.0 1612.0">
+<polygon points="1182,1476 1386,1476 1404,1544.0 1386,1612 1182,1612 1164,1544.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1284.0" y="1504" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">路由到哪個引擎？</text>
+<text x="1284.0" y="1525.0" text-anchor="middle" font-size="12" fill="#57534e">WritingEngineRouter</text>
+<text x="1284.0" y="1541.5" text-anchor="middle" font-size="12" fill="#57534e">自動：Apple 可用 → Apple</text>
+<text x="1284.0" y="1558.0" text-anchor="middle" font-size="12" fill="#57534e">否則已安裝的本機 AI</text>
+<text x="1284.0" y="1574.5" text-anchor="middle" font-size="12" fill="#57534e">native 校對 → 優先本機</text>
+<text x="1284.0" y="1591.0" text-anchor="middle" font-size="12" fill="#57534e">指定提供者 → 照用</text>
+</g>
+<g data-graph-role="node" data-node-id="Q5" data-graph-bounds="1440.0 1472.0 1680.0 1617.0">
+<rect x="1440" y="1472" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="1473" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="1500" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">確保 llama-server 在跑</text>
+<text x="1454.0" y="1521.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">ensureServerRunning()</text>
+<text x="1454.0" y="1537.5" text-anchor="start" font-size="12" fill="#334155">首次驗證 /v1/models</text>
+<text x="1454.0" y="1554.0" text-anchor="start" font-size="12" fill="#334155">（不會喚醒睡眠中的模型）</text>
+<text x="1454.0" y="1570.5" text-anchor="start" font-size="12" fill="#334155">autoStart → 啟動並等就緒</text>
+<text x="1454.0" y="1587.0" text-anchor="start" font-size="12" fill="#334155">未安裝 → 友善錯誤</text>
+<text x="1454.0" y="1603.5" text-anchor="start" font-size="12" fill="#334155">走 Apple → 停掉 Lint 的伺服器</text>
+</g>
+<g data-graph-role="node" data-node-id="Q6" data-graph-bounds="1716.0 1463.0 1956.0 1625.0">
+<rect x="1716" y="1463" width="240" height="162" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1717" y="1464" width="5" height="160" rx="2.5" fill="#cbd5e1"/>
+<text x="1836.0" y="1491" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">組 system prompt</text>
+<text x="1730.0" y="1512.0" text-anchor="start" font-size="12" fill="#334155">使用者覆寫優先</text>
+<text x="1730.0" y="1528.5" text-anchor="start" font-size="11.5" class="mono" fill="#334155">WritingPromptComposer</text>
+<text x="1730.0" y="1545.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">EnglishWritingPrompts</text>
+<text x="1730.0" y="1561.5" text-anchor="start" font-size="12" fill="#334155">（localModel／appleOnDevice）</text>
+<text x="1730.0" y="1578.0" text-anchor="start" font-size="12" fill="#334155">任務在前：同任務的語氣</text>
+<text x="1730.0" y="1594.5" text-anchor="start" font-size="12" fill="#334155">共用 KV 快取前綴</text>
+<text x="1730.0" y="1611.0" text-anchor="start" font-size="12" fill="#334155">中文 prompt 加「只回全文」</text>
+</g>
+<g data-graph-role="node" data-node-id="Q7" data-graph-bounds="1992.0 1472.0 2232.0 1617.0">
+<rect x="1992" y="1472" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1993" y="1473" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="2112.0" y="1500" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">個人化：加入記憶</text>
+<text x="2006.0" y="1521.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">MemoryCoordinator.personalize</text>
+<text x="2006.0" y="1537.5" text-anchor="start" font-size="12" fill="#334155">逾時 150 ms → 用原 prompt</text>
+<text x="2006.0" y="1554.0" text-anchor="start" font-size="12" fill="#334155">觸發詞命中＋語言相符習慣</text>
+<text x="2006.0" y="1570.5" text-anchor="start" font-size="12" fill="#334155">≤ 5 條（習慣 ≤ 2）≤ 600 字</text>
+<text x="2006.0" y="1587.0" text-anchor="start" font-size="12" fill="#334155">附在 prompt 尾端</text>
+<text x="2006.0" y="1603.5" text-anchor="start" font-size="12" fill="#334155">（前面的快取前綴不變）</text>
+</g>
+<g data-graph-role="node" data-node-id="Q8" data-graph-bounds="2268.0 1480.0 2508.0 1608.0">
+<rect x="2268" y="1480" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="2269" y="1481" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="2388.0" y="1508" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">加語言提示行</text>
+<text x="2282.0" y="1529.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">withLanguageLine</text>
+<text x="2282.0" y="1545.5" text-anchor="start" font-size="12" fill="#334155">（校對且非 native 時）</text>
+<text x="2282.0" y="1562.0" text-anchor="start" font-size="12" fill="#334155">“The text is in English:</text>
+<text x="2282.0" y="1578.5" text-anchor="start" font-size="12" fill="#334155">  answer in English …”</text>
+<text x="2282.0" y="1595.0" text-anchor="start" font-size="12" fill="#334155">中英混合：只改英文</text>
+</g>
+<g data-graph-role="node" data-node-id="Q1N" data-graph-bounds="336.0 1738.0 576.0 1817.0">
+<rect x="336" y="1738" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="456.0" y="1766" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">不送模型</text>
+<text x="456.0" y="1787.0" text-anchor="middle" font-size="12" fill="#7f1d1d">「Lint 只校對英文，</text>
+<text x="456.0" y="1803.5" text-anchor="middle" font-size="12" fill="#7f1d1d">這段文字裡沒有英文。」</text>
+</g>
+<g data-graph-role="node" data-node-id="Q3Y" data-graph-bounds="888.0 1738.0 1128.0 1817.0">
+<rect x="888" y="1738" width="240" height="79" rx="18" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.5"/>
+<text x="1008.0" y="1766" text-anchor="middle" font-size="14" font-weight="600" fill="#166534">沿用預取結果 → ⑤</text>
+<text x="1008.0" y="1787.0" text-anchor="middle" font-size="12" fill="#14532d">已完成 → 立即顯示</text>
+<text x="1008.0" y="1803.5" text-anchor="middle" font-size="12" fill="#14532d">進行中 → 接到泡泡續串流</text>
+</g>
+<g data-graph-role="node" data-node-id="Q4N" data-graph-bounds="1164.0 1730.0 1404.0 1826.0">
+<rect x="1164" y="1730" width="240" height="96" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="1284.0" y="1758" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">沒有可用的引擎</text>
+<text x="1284.0" y="1779.0" text-anchor="middle" font-size="12" fill="#7f1d1d">Apple Intelligence 不可用</text>
+<text x="1284.0" y="1795.5" text-anchor="middle" font-size="12" fill="#7f1d1d">且本機 AI 尚未就緒</text>
+<text x="1284.0" y="1812.0" text-anchor="middle" font-size="12" fill="#7f1d1d">→ 錯誤＋「設定本機 AI」</text>
+</g>
+<g data-graph-role="node" data-node-id="Q5A" data-graph-bounds="1440.0 1689.0 1956.0 1867.0">
+<rect x="1440" y="1689" width="516" height="178" rx="9" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+<rect x="1441" y="1690" width="5" height="176" rx="2.5" fill="#a78bfa"/>
+<text x="1698.0" y="1717" text-anchor="middle" font-size="14" font-weight="600" fill="#4c1d95">llama-server 啟動參數（內建 llama.cpp b12359）</text>
+<text x="1454.0" y="1738.0" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">-m &lt;GGUF&gt; --alias &lt;名稱&gt;        /v1/models 不露出路徑</text>
+<text x="1454.0" y="1754.5" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--host 127.0.0.1 --port 8000</text>
+<text x="1454.0" y="1771.0" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--api-key-file /dev/stdin       每個 Lint 行程的隨機金鑰</text>
+<text x="1454.0" y="1787.5" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--no-cors-credentials --cors-origins http://lint.invalid</text>
+<text x="1454.0" y="1804.0" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--jinja --no-skip-chat-parsing -ngl 99 -fa on</text>
+<text x="1454.0" y="1820.5" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">-c 8192 -np 1 -t 6 -ctk q8_0 -ctv q8_0 -b 512 -ub 256</text>
+<text x="1454.0" y="1837.0" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--lazy-mode on --cache-ram 128 --reasoning off</text>
+<text x="1454.0" y="1853.5" text-anchor="start" font-size="11.5" class="mono" fill="#4c1d95">--sleep-idle-seconds 300        閒置即釋放記憶體</text>
+</g>
+<g data-graph-role="node" data-node-id="MEM" data-graph-bounds="1992.0 1728.0 2232.0 1827.0">
+<path d="M1992,1738 A120.0,10 0 0,1 2232,1738 L2232,1817 A120.0,10 0 0,1 1992,1817 Z" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<path d="M1992,1738 A120.0,10 0 0,0 2232,1738" fill="none" stroke="#16a34a" stroke-width="1.6"/>
+<text x="2112.0" y="1776" text-anchor="middle" font-size="14" font-weight="600" fill="#14532d">記憶（SQLite）</text>
+<text x="2112.0" y="1797.0" text-anchor="middle" font-size="12" fill="#166534">MemoryRetriever 快取</text>
+<text x="2112.0" y="1813.5" text-anchor="middle" font-size="12" fill="#166534">每小時或有變更時重建</text>
+</g>
+<g data-graph-role="node" data-node-id="M1" data-graph-bounds="60.0 2145.0 300.0 2249.0">
+<polygon points="78,2145 282,2145 300,2197.0 282,2249 78,2249 60,2197.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="180.0" y="2173" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">走輸出檢查路徑？</text>
+<text x="180.0" y="2194.0" text-anchor="middle" font-size="12" fill="#57534e">Apple Intelligence：一律</text>
+<text x="180.0" y="2210.5" text-anchor="middle" font-size="12" fill="#57534e">本機：「道地」與中英混寫校對</text>
+<text x="180.0" y="2227.0" text-anchor="middle" font-size="12" fill="#57534e">混寫限內建「保留原語氣」</text>
+</g>
+<g data-graph-role="node" data-node-id="M2" data-graph-bounds="336.0 2133.0 576.0 2261.0">
+<rect x="336" y="2133" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="337" y="2134" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="456.0" y="2161" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">WritingPipeline</text>
+<text x="350.0" y="2182.0" text-anchor="start" font-size="12" fill="#334155">Apple：依 context 切塊</text>
+<text x="350.0" y="2198.5" text-anchor="start" font-size="12" fill="#334155">段落→行→句→詞，無損</text>
+<text x="350.0" y="2215.0" text-anchor="start" font-size="12" fill="#334155">每塊加語言提示行</text>
+<text x="350.0" y="2231.5" text-anchor="start" font-size="12" fill="#334155">max_tokens =</text>
+<text x="350.0" y="2248.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">max(256, 估計 token×4+128)</text>
+</g>
+<g data-graph-role="node" data-node-id="M3" data-graph-bounds="612.0 2149.0 852.0 2245.0">
+<rect x="612" y="2149" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="2150" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="2177" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">第 1 次生成</text>
+<text x="626.0" y="2198.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">generate(prompt, 片段)</text>
+<text x="626.0" y="2214.5" text-anchor="start" font-size="12" fill="#334155">整段收齊才檢查</text>
+<text x="626.0" y="2231.0" text-anchor="start" font-size="12" fill="#334155">（這條路不逐字顯示）</text>
+</g>
+<g data-graph-role="node" data-node-id="M4" data-graph-bounds="888.0 2083.0 1128.0 2311.0">
+<rect x="888" y="2083" width="240" height="228" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="2084" width="5" height="226" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="2111" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">tidy ＋ assess</text>
+<text x="902.0" y="2132.0" text-anchor="start" font-size="12" fill="#334155">tidy：去行尾空白、彎引號</text>
+<text x="902.0" y="2148.5" text-anchor="start" font-size="12" fill="#334155">還原、套回原本前後空白</text>
+<text x="902.0" y="2165.0" text-anchor="start" font-size="12" fill="#334155">assess（依任務的政策）：</text>
+<text x="902.0" y="2181.5" text-anchor="start" font-size="12" fill="#334155">空白・&lt;think&gt;・洩漏指令</text>
+<text x="902.0" y="2198.0" text-anchor="start" font-size="12" fill="#334155">保護字面值遺失／新增：</text>
+<text x="902.0" y="2214.5" text-anchor="start" font-size="12" fill="#334155">URL・email・程式碼・路徑</text>
+<text x="902.0" y="2231.0" text-anchor="start" font-size="12" fill="#334155">數字・縮寫・佔位符・外文字</text>
+<text x="902.0" y="2247.5" text-anchor="start" font-size="12" fill="#334155">語言改變・多出列表・非英文</text>
+<text x="902.0" y="2264.0" text-anchor="start" font-size="12" fill="#334155">改動比例 &gt; 0.5（保留語氣）</text>
+<text x="902.0" y="2280.5" text-anchor="start" font-size="12" fill="#334155">新詞比例 &gt; 0.5（道地）</text>
+<text x="902.0" y="2297.0" text-anchor="start" font-size="12" fill="#334155">行結構・語氣（VoiceCheck）</text>
+</g>
+<g data-graph-role="node" data-node-id="M5" data-graph-bounds="1164.0 2154.0 1404.0 2241.0">
+<polygon points="1182,2154 1386,2154 1404,2197.5 1386,2241 1182,2241 1164,2197.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1284.0" y="2182" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">有問題？</text>
+<text x="1284.0" y="2203.0" text-anchor="middle" font-size="12" fill="#57534e">WritingIssue 清單</text>
+<text x="1284.0" y="2219.5" text-anchor="middle" font-size="12" fill="#57534e">空 → accepted</text>
+</g>
+<g data-graph-role="node" data-node-id="M6" data-graph-bounds="1440.0 2141.0 1680.0 2253.0">
+<rect x="1440" y="2141" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="2142" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="2169" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">重試 1 次</text>
+<text x="1454.0" y="2190.0" text-anchor="start" font-size="12" fill="#334155">prompt ＋ retryInstruction</text>
+<text x="1454.0" y="2206.5" text-anchor="start" font-size="12" fill="#334155">逐條說明上次錯在哪</text>
+<text x="1454.0" y="2223.0" text-anchor="start" font-size="12" fill="#334155">再 tidy ＋ assess</text>
+<text x="1454.0" y="2239.5" text-anchor="start" font-size="12" fill="#334155">最多 2 次請求，不會迴圈</text>
+</g>
+<g data-graph-role="node" data-node-id="M7" data-graph-bounds="1716.0 2154.0 1956.0 2241.0">
+<polygon points="1734,2154 1938,2154 1956,2197.5 1938,2241 1734,2241 1716,2197.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1836.0" y="2182" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">仍有問題？</text>
+<text x="1836.0" y="2203.0" text-anchor="middle" font-size="12" fill="#57534e">沒有 →</text>
+<text x="1836.0" y="2219.5" text-anchor="middle" font-size="12" fill="#57534e">acceptedAfterRetry</text>
+</g>
+<g data-graph-role="node" data-node-id="M8" data-graph-bounds="1992.0 2145.0 2232.0 2249.0">
+<polygon points="2010,2145 2214,2145 2232,2197.0 2214,2249 2010,2249 1992,2197.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="2112.0" y="2173" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">可退回原文？</text>
+<text x="2112.0" y="2194.0" text-anchor="middle" font-size="12" fill="#57534e">fallsBackToSource</text>
+<text x="2112.0" y="2210.5" text-anchor="middle" font-size="12" fill="#57534e">校對：是</text>
+<text x="2112.0" y="2227.0" text-anchor="middle" font-size="12" fill="#57534e">翻譯／native：否</text>
+</g>
+<g data-graph-role="node" data-node-id="M9" data-graph-bounds="2268.0 2116.0 2508.0 2278.0">
+<rect x="2268" y="2116" width="240" height="162" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="2269" y="2117" width="5" height="160" rx="2.5" fill="#22d3ee"/>
+<text x="2388.0" y="2144" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">檢查結果 outcome</text>
+<text x="2282.0" y="2165.0" text-anchor="start" font-size="12" fill="#164e63">accepted／acceptedAfterRetry</text>
+<text x="2282.0" y="2181.5" text-anchor="start" font-size="12" fill="#164e63">flagged：只剩語氣差異</text>
+<text x="2282.0" y="2198.0" text-anchor="start" font-size="12" fill="#164e63">  → 顯示並附提醒</text>
+<text x="2282.0" y="2214.5" text-anchor="start" font-size="12" fill="#164e63">keptSource：保留原文</text>
+<text x="2282.0" y="2231.0" text-anchor="start" font-size="12" fill="#164e63">  → 說明「改動過多」</text>
+<text x="2282.0" y="2247.5" text-anchor="start" font-size="12" fill="#164e63">翻譯／native 兩次都失敗</text>
+<text x="2282.0" y="2264.0" text-anchor="start" font-size="12" fill="#164e63">  → 取問題較輕者，flagged</text>
+</g>
+<g data-graph-role="node" data-node-id="S1" data-graph-bounds="60.0 2383.0 300.0 2528.0">
+<rect x="60" y="2383" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="61" y="2384" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="180.0" y="2411" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">直接串流</text>
+<text x="74.0" y="2432.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">ChatRequest</text>
+<text x="74.0" y="2448.5" text-anchor="start" font-size="12" fill="#334155">stream: true・include_usage</text>
+<text x="74.0" y="2465.0" text-anchor="start" font-size="12" fill="#334155">temperature 0.3</text>
+<text x="74.0" y="2481.5" text-anchor="start" font-size="12" fill="#334155">（Lint 本機 AI）</text>
+<text x="74.0" y="2498.0" text-anchor="start" font-size="12" fill="#334155">reasoning_effort low／設定</text>
+<text x="74.0" y="2514.5" text-anchor="start" font-size="12" fill="#334155">token 逐字寫入 resultText</text>
+</g>
+<g data-graph-role="node" data-node-id="P1" data-graph-bounds="612.0 2601.0 852.0 2697.0">
+<rect x="612" y="2601" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="2602" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="2629" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">LLMService.provider(for:)</text>
+<text x="626.0" y="2650.0" text-anchor="start" font-size="12" fill="#334155">依 ProviderKind 建立提供者</text>
+<text x="626.0" y="2666.5" text-anchor="start" font-size="12" fill="#334155">「自動」此時已解析成</text>
+<text x="626.0" y="2683.0" text-anchor="start" font-size="12" fill="#334155">實際引擎</text>
+</g>
+<g data-graph-role="node" data-node-id="P2" data-graph-bounds="888.0 2585.0 1128.0 2713.0">
+<rect x="888" y="2585" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="2586" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="2613" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">LlamaServerProvider</text>
+<text x="902.0" y="2634.0" text-anchor="start" font-size="12" fill="#334155">.localLlama</text>
+<text x="902.0" y="2650.5" text-anchor="start" font-size="12" fill="#334155">Bearer = Lint 的 serverKey</text>
+<text x="902.0" y="2667.0" text-anchor="start" font-size="12" fill="#334155">（只在記憶體，不進日誌）</text>
+<text x="902.0" y="2683.5" text-anchor="start" font-size="12" fill="#334155">逾時 300 s：模型可能</text>
+<text x="902.0" y="2700.0" text-anchor="start" font-size="12" fill="#334155">正從閒置中重新載入</text>
+</g>
+<g data-graph-role="node" data-node-id="PG" data-graph-bounds="1164.0 2593.0 1404.0 2705.0">
+<rect x="1164" y="2593" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1165" y="2594" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1284.0" y="2621" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">確認行程歸屬</text>
+<text x="1178.0" y="2642.0" text-anchor="start" font-size="12" fill="#334155">確認埠由 Lint 子行程監聽</text>
+<text x="1178.0" y="2658.5" text-anchor="start" font-size="12" fill="#334155">確認服務需要金鑰</text>
+<text x="1178.0" y="2675.0" text-anchor="start" font-size="12" fill="#334155">衝突時顯示錯誤</text>
+<text x="1178.0" y="2691.5" text-anchor="start" font-size="12" fill="#334155">停止時只操作自有行程</text>
+</g>
+<g data-graph-role="node" data-node-id="P4" data-graph-bounds="1440.0 2568.0 1680.0 2730.0">
+<rect x="1440" y="2568" width="240" height="162" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="2569" width="5" height="160" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="2596" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">POST /v1/chat/completions</text>
+<text x="1454.0" y="2617.0" text-anchor="start" font-size="12" fill="#334155">127.0.0.1:8000</text>
+<text x="1454.0" y="2633.5" text-anchor="start" font-size="12" fill="#334155">messages：system＋user</text>
+<text x="1454.0" y="2650.0" text-anchor="start" font-size="12" fill="#334155">SSE → .text／.usage</text>
+<text x="1454.0" y="2666.5" text-anchor="start" font-size="12" fill="#334155">length 且未達上限</text>
+<text x="1454.0" y="2683.0" text-anchor="start" font-size="12" fill="#334155">  → contextExhausted</text>
+<text x="1454.0" y="2699.5" text-anchor="start" font-size="12" fill="#334155">沒有 finish_reason</text>
+<text x="1454.0" y="2716.0" text-anchor="start" font-size="12" fill="#334155">  → replyInterrupted</text>
+</g>
+<g data-graph-role="node" data-node-id="P5" data-graph-bounds="1716.0 2585.0 1956.0 2713.0">
+<rect x="1716" y="2585" width="240" height="128" rx="9" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+<rect x="1717" y="2586" width="5" height="126" rx="2.5" fill="#a78bfa"/>
+<text x="1836.0" y="2613" text-anchor="middle" font-size="14" font-weight="600" fill="#4c1d95">llama-server</text>
+<text x="1730.0" y="2634.0" text-anchor="start" font-size="12" fill="#4c1d95">內建 llama.cpp b12359</text>
+<text x="1730.0" y="2650.5" text-anchor="start" font-size="12" fill="#4c1d95">單一 slot・Metal</text>
+<text x="1730.0" y="2667.0" text-anchor="start" font-size="12" fill="#4c1d95">Gemma 4 E4B（預設）</text>
+<text x="1730.0" y="2683.5" text-anchor="start" font-size="12" fill="#4c1d95">Qwen3 4B／Gemma 4 12B</text>
+<text x="1730.0" y="2700.0" text-anchor="start" font-size="12" fill="#4c1d95">只聽 127.0.0.1、要金鑰</text>
+</g>
+<g data-graph-role="node" data-node-id="P8" data-graph-bounds="1992.0 2585.0 2232.0 2713.0">
+<rect x="1992" y="2585" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1993" y="2586" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="2112.0" y="2613" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">StreamEvent</text>
+<text x="2006.0" y="2634.0" text-anchor="start" font-size="12" fill="#334155">.text(token)</text>
+<text x="2006.0" y="2650.5" text-anchor="start" font-size="12" fill="#334155">.usage(TokenUsage)</text>
+<text x="2006.0" y="2667.0" text-anchor="start" font-size="12" fill="#334155">檢查路徑：收齊整段</text>
+<text x="2006.0" y="2683.5" text-anchor="start" font-size="12" fill="#334155">  → 交回 ④ 的 assess</text>
+<text x="2006.0" y="2700.0" text-anchor="start" font-size="12" fill="#334155">串流路徑：逐字顯示</text>
+</g>
+<g data-graph-role="node" data-node-id="P6" data-graph-bounds="612.0 2802.0 852.0 2947.0">
+<rect x="612" y="2802" width="240" height="145" rx="9" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+<rect x="613" y="2803" width="5" height="143" rx="2.5" fill="#a78bfa"/>
+<text x="732.0" y="2830" text-anchor="middle" font-size="14" font-weight="600" fill="#4c1d95">AppleFoundationModelProvider</text>
+<text x="626.0" y="2851.0" text-anchor="start" font-size="12" fill="#4c1d95">只用裝置端模型</text>
+<text x="626.0" y="2867.5" text-anchor="start" font-size="12" fill="#4c1d95">（不用 PCC、不連網）</text>
+<text x="626.0" y="2884.0" text-anchor="start" font-size="12" fill="#4c1d95">每個請求一個新 session</text>
+<text x="626.0" y="2900.5" text-anchor="start" font-size="12" fill="#4c1d95">改寫使用者文字時用</text>
+<text x="626.0" y="2917.0" text-anchor="start" font-size="12" fill="#4c1d95">contentTransformations</text>
+<text x="626.0" y="2933.5" text-anchor="start" font-size="12" fill="#4c1d95">整段一次回傳</text>
+</g>
+<g data-graph-role="node" data-node-id="ERR" data-graph-bounds="1440.0 2819.0 2232.0 2931.0">
+<rect x="1440" y="2819" width="792" height="112" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1836.0" y="2847" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">錯誤處理：顯示友善訊息，半截輸出一律丟棄</text>
+<text x="1454.0" y="2868.0" text-anchor="start" font-size="12" fill="#334155">LLMError：contextExhausted・replyInterrupted・invalidURL</text>
+<text x="1454.0" y="2884.5" text-anchor="start" font-size="12" fill="#334155">LocalAIError：needsSetup（→ 設定按鈕）・serverNotRunning・startTimeout・portInUse</text>
+<text x="1454.0" y="2901.0" text-anchor="start" font-size="12" fill="#334155">AppleIntelligenceError：unavailable・contextSizeExceeded（→ 再切塊，≤ 2 層）</text>
+<text x="1454.0" y="2917.5" text-anchor="start" font-size="12" fill="#334155">CancellationError：新的請求取代舊的，安靜結束；舊票號的答案不上畫面</text>
+</g>
+<g data-graph-role="node" data-node-id="OUT" data-graph-bounds="2268.0 2827.0 2508.0 2923.0">
+<rect x="2268" y="2827" width="240" height="96" rx="18" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.5"/>
+<text x="2388.0" y="2855" text-anchor="middle" font-size="14" font-weight="600" fill="#166534">建議文字 → ⑤</text>
+<text x="2388.0" y="2876.0" text-anchor="middle" font-size="12" fill="#14532d">檢查路徑：一次給完整結果</text>
+<text x="2388.0" y="2892.5" text-anchor="middle" font-size="12" fill="#14532d">串流路徑：邊產生邊顯示</text>
+<text x="2388.0" y="2909.0" text-anchor="middle" font-size="12" fill="#14532d">附 outcome 與 TokenUsage</text>
+</g>
+<g data-graph-role="node" data-node-id="U1" data-graph-bounds="60.0 3188.0 300.0 3300.0">
+<rect x="60" y="3188" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="61" y="3189" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="180.0" y="3216" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">只顯示最新請求</text>
+<text x="74.0" y="3237.0" text-anchor="start" font-size="12" fill="#334155">WritingRequestTickets</text>
+<text x="74.0" y="3253.5" text-anchor="start" font-size="12" fill="#334155">每個請求取一張票號</text>
+<text x="74.0" y="3270.0" text-anchor="start" font-size="12" fill="#334155">舊答案晚到也不覆蓋</text>
+<text x="74.0" y="3286.5" text-anchor="start" font-size="12" fill="#334155">取消 → invalidate()</text>
+</g>
+<g data-graph-role="node" data-node-id="U2" data-graph-bounds="336.0 3201.0 576.0 3288.0">
+<polygon points="354,3201 558,3201 576,3244.5 558,3288 354,3288 336,3244.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="456.0" y="3229" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">哪種介面？</text>
+<text x="456.0" y="3250.0" text-anchor="middle" font-size="12" fill="#57534e">⌥⌘K／chip → 泡泡</text>
+<text x="456.0" y="3266.5" text-anchor="middle" font-size="12" fill="#57534e">⌥⌘L → 面板</text>
+</g>
+<g data-graph-role="node" data-node-id="U3" data-graph-bounds="612.0 3172.0 852.0 3317.0">
+<rect x="612" y="3172" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="3173" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="3200" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">建議泡泡（⌥⌘K）</text>
+<text x="626.0" y="3221.0" text-anchor="start" font-size="12" fill="#334155">停在欄位外：下→上→左右</text>
+<text x="626.0" y="3237.5" text-anchor="start" font-size="12" fill="#334155">位置只在顯示時算一次</text>
+<text x="626.0" y="3254.0" text-anchor="start" font-size="12" fill="#334155">Lint 有其他視窗時不搶前景</text>
+<text x="626.0" y="3270.5" text-anchor="start" font-size="12" fill="#334155">⏎ 取代・R 重寫・E 編輯</text>
+<text x="626.0" y="3287.0" text-anchor="start" font-size="12" fill="#334155">Esc 或點外面 → 關閉</text>
+<text x="626.0" y="3303.5" text-anchor="start" font-size="12" fill="#334155">CGEventTap 攔這幾個鍵</text>
+</g>
+<g data-graph-role="node" data-node-id="U4" data-graph-bounds="612.0 3365.0 852.0 3493.0">
+<rect x="612" y="3365" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="3366" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="3393" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">完整面板（⌥⌘L）</text>
+<text x="626.0" y="3414.0" text-anchor="start" font-size="12" fill="#334155">左：原文（可編輯）</text>
+<text x="626.0" y="3430.5" text-anchor="start" font-size="12" fill="#334155">右：建議；可換模式、語氣</text>
+<text x="626.0" y="3447.0" text-anchor="start" font-size="12" fill="#334155">即時輸出：停 600 ms 重送</text>
+<text x="626.0" y="3463.5" text-anchor="start" font-size="12" fill="#334155">（只限本機／Apple）</text>
+<text x="626.0" y="3480.0" text-anchor="start" font-size="12" fill="#334155">取代・複製・重新產生</text>
+</g>
+<g data-graph-role="node" data-node-id="U5" data-graph-bounds="888.0 3188.0 1128.0 3300.0">
+<rect x="888" y="3188" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="3189" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="3216" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">結果附註</text>
+<text x="902.0" y="3237.0" text-anchor="start" font-size="12" fill="#334155">keptSource → 保留原文說明</text>
+<text x="902.0" y="3253.5" text-anchor="start" font-size="12" fill="#334155">flagged → 請先核對</text>
+<text x="902.0" y="3270.0" text-anchor="start" font-size="12" fill="#334155">原文即答案 → UnchangedAdvice</text>
+<text x="902.0" y="3286.5" text-anchor="start" font-size="12" fill="#334155">保留語氣無錯 → 建議「道地」</text>
+</g>
+<g data-graph-role="node" data-node-id="U6" data-graph-bounds="1164.0 3180.0 1404.0 3308.0">
+<rect x="1164" y="3180" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1165" y="3181" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="1284.0" y="3208" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">參考翻譯（gloss）</text>
+<text x="1178.0" y="3229.0" text-anchor="start" font-size="12" fill="#334155">譯成翻譯語言（預設繁中）</text>
+<text x="1178.0" y="3245.5" text-anchor="start" font-size="12" fill="#334155">max_tokens 512</text>
+<text x="1178.0" y="3262.0" text-anchor="start" font-size="12" fill="#334155">預取完成先在背景譯好</text>
+<text x="1178.0" y="3278.5" text-anchor="start" font-size="12" fill="#334155">（只用本機模型）</text>
+<text x="1178.0" y="3295.0" text-anchor="start" font-size="12" fill="#334155">編輯建議時停 600 ms 再譯</text>
+</g>
+<g data-graph-role="node" data-node-id="U7" data-graph-bounds="1440.0 3180.0 1680.0 3308.0">
+<rect x="1440" y="3180" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="3181" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="3208" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">保存 GeneratedSuggestion</text>
+<text x="1454.0" y="3229.0" text-anchor="start" font-size="12" fill="#334155">原文・建議・模式・語氣</text>
+<text x="1454.0" y="3245.5" text-anchor="start" font-size="12" fill="#334155">用到的記憶 ID・引擎</text>
+<text x="1454.0" y="3262.0" text-anchor="start" font-size="12" fill="#334155">與可編輯的 resultText 分開</text>
+<text x="1454.0" y="3278.5" text-anchor="start" font-size="12" fill="#334155">（回饋時拿來比對）</text>
+<text x="1454.0" y="3295.0" text-anchor="start" font-size="12" fill="#334155">觀察模式開始追蹤欄位</text>
+</g>
+<g data-graph-role="node" data-node-id="U8" data-graph-bounds="1716.0 3201.0 1956.0 3288.0">
+<polygon points="1734,3201 1938,3201 1956,3244.5 1938,3288 1734,3288 1716,3244.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1836.0" y="3229" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">使用者動作？</text>
+<text x="1836.0" y="3250.0" text-anchor="middle" font-size="12" fill="#57534e">⏎／⌘⏎ 取代</text>
+<text x="1836.0" y="3266.5" text-anchor="middle" font-size="12" fill="#57534e">R 重寫・複製・關閉</text>
+</g>
+<g data-graph-role="node" data-node-id="U9" data-graph-bounds="1992.0 3188.0 2232.0 3300.0">
+<rect x="1992" y="3188" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1993" y="3189" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="2112.0" y="3216" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">重寫</text>
+<text x="2006.0" y="3237.0" text-anchor="start" font-size="12" fill="#334155">同原文同模式同語氣</text>
+<text x="2006.0" y="3253.5" text-anchor="start" font-size="12" fill="#334155">→ 記錄 regenerated</text>
+<text x="2006.0" y="3270.0" text-anchor="start" font-size="12" fill="#334155">保留語氣原樣 → 改用道地</text>
+<text x="2006.0" y="3286.5" text-anchor="start" font-size="12" fill="#334155">→ 回 ③ 重新產生</text>
+</g>
+<g data-graph-role="node" data-node-id="U10" data-graph-bounds="2268.0 3188.0 2508.0 3300.0">
+<rect x="2268" y="3188" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="2269" y="3189" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="2388.0" y="3216" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">複製／關閉</text>
+<text x="2282.0" y="3237.0" text-anchor="start" font-size="12" fill="#334155">複製 → 記錄 copied</text>
+<text x="2282.0" y="3253.5" text-anchor="start" font-size="12" fill="#334155">關閉 → 把前景交還來源 app</text>
+<text x="2282.0" y="3270.0" text-anchor="start" font-size="12" fill="#334155">觀察模式：看送出了什麼</text>
+<text x="2282.0" y="3286.5" text-anchor="start" font-size="12" fill="#334155">→ ⑦</text>
+</g>
+<g data-graph-role="node" data-node-id="X1" data-graph-bounds="60.0 3754.0 300.0 3841.0">
+<polygon points="78,3754 282,3754 300,3797.5 282,3841 78,3841 60,3797.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="180.0" y="3782" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">有可取代的擷取？</text>
+<text x="180.0" y="3803.0" text-anchor="middle" font-size="12" fill="#57534e">lastCapture 存在</text>
+<text x="180.0" y="3819.5" text-anchor="middle" font-size="12" fill="#57534e">且非 denylist／密碼欄</text>
+</g>
+<g data-graph-role="node" data-node-id="X2" data-graph-bounds="336.0 3734.0 576.0 3862.0">
+<rect x="336" y="3734" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="337" y="3735" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="456.0" y="3762" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">帶回來源 app</text>
+<text x="350.0" y="3783.0" text-anchor="start" font-size="12" fill="#334155">yieldActivation ＋ activate</text>
+<text x="350.0" y="3799.5" text-anchor="start" font-size="12" fill="#334155">等 150 ms</text>
+<text x="350.0" y="3816.0" text-anchor="start" font-size="12" fill="#334155">仍不在前景 → AppleScript</text>
+<text x="350.0" y="3832.5" text-anchor="start" font-size="12" fill="#334155">System Events 設 frontmost</text>
+<text x="350.0" y="3849.0" text-anchor="start" font-size="12" fill="#334155">再等 200 ms</text>
+</g>
+<g data-graph-role="node" data-node-id="X3" data-graph-bounds="612.0 3763.0 852.0 3833.0">
+<polygon points="630,3763 834,3763 852,3798.0 834,3833 630,3833 612,3798.0" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="732.0" y="3791" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">來源 app 在前景？</text>
+<text x="732.0" y="3812.0" text-anchor="middle" font-size="12" fill="#57534e">PID 相同，且不是 Lint</text>
+</g>
+<g data-graph-role="node" data-node-id="X4" data-graph-bounds="888.0 3709.0 1128.0 3887.0">
+<rect x="888" y="3709" width="240" height="178" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="3710" width="5" height="176" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="3737" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">建立 ReplaceSnapshot</text>
+<text x="902.0" y="3758.0" text-anchor="start" font-size="12" fill="#334155">fieldValue = AXValue</text>
+<text x="902.0" y="3774.5" text-anchor="start" font-size="12" fill="#334155">liveSelectedText（目標元素）</text>
+<text x="902.0" y="3791.0" text-anchor="start" font-size="12" fill="#334155">isRichText：有 AX 子元素</text>
+<text x="902.0" y="3807.5" text-anchor="start" font-size="12" fill="#334155">（網頁 contenteditable）</text>
+<text x="902.0" y="3824.0" text-anchor="start" font-size="12" fill="#334155">selectionStart：用</text>
+<text x="902.0" y="3840.5" text-anchor="start" font-size="12" fill="#334155">AXStringForRange 二分搜尋</text>
+<text x="902.0" y="3857.0" text-anchor="start" font-size="12" fill="#334155">核對原文位置（Chromium</text>
+<text x="902.0" y="3873.5" text-anchor="start" font-size="12" fill="#334155">段落換行不算座標）</text>
+</g>
+<g data-graph-role="node" data-node-id="X5" data-graph-bounds="1164.0 3754.0 1404.0 3841.0">
+<polygon points="1182,3754 1386,3754 1404,3797.5 1386,3841 1182,3841 1164,3797.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1284.0" y="3782" text-anchor="middle" font-size="14" font-weight="600" fill="#78350f">ReplaceDecision.first</text>
+<text x="1284.0" y="3803.0" text-anchor="middle" font-size="12" fill="#57534e">依快照選第一招</text>
+<text x="1284.0" y="3819.5" text-anchor="middle" font-size="12" fill="#57534e">純函式、有單元測試</text>
+</g>
+<g data-graph-role="node" data-node-id="INV" data-graph-bounds="1440.0 3742.0 2508.0 3854.0">
+<rect x="1440" y="3742" width="1068" height="112" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1974.0" y="3770" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">取代的不變條件</text>
+<text x="1454.0" y="3791.0" text-anchor="start" font-size="12" fill="#334155">只寫在核對過的原文上：欄位中唯一的出現處、讀起來等於原文的選取，或 ⌘C 證實仍是原文的選取</text>
+<text x="1454.0" y="3807.5" text-anchor="start" font-size="12" fill="#334155">只有欄位全文 = 原文才允許全選；rich text 永不整欄改寫（保留 @mention、連結與格式）</text>
+<text x="1454.0" y="3824.0" text-anchor="start" font-size="12" fill="#334155">讀得到的欄位，寫完必須看得到新文字；原文消失不算成功</text>
+<text x="1454.0" y="3840.5" text-anchor="start" font-size="12" fill="#334155">前後都讀不到的欄位（部分網頁、Electron）視為完成，因為只寫在核對過的文字上</text>
+</g>
+<g data-graph-role="node" data-node-id="N1" data-graph-bounds="60.0 4024.0 300.0 4103.0">
+<rect x="60" y="4024" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="180.0" y="4052" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">拒絕寫入</text>
+<text x="180.0" y="4073.0" text-anchor="middle" font-size="12" fill="#7f1d1d">無擷取 → 沒有可覆蓋的選取</text>
+<text x="180.0" y="4089.5" text-anchor="middle" font-size="12" fill="#7f1d1d">denylist／密碼欄 → 沒有寫入</text>
+</g>
+<g data-graph-role="node" data-node-id="N3" data-graph-bounds="612.0 4024.0 852.0 4103.0">
+<rect x="612" y="4024" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="732.0" y="4052" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">拒絕：沒有寫入</text>
+<text x="732.0" y="4073.0" text-anchor="middle" font-size="12" fill="#7f1d1d">來源 app 叫不回前景</text>
+<text x="732.0" y="4089.5" text-anchor="middle" font-size="12" fill="#7f1d1d">sourceNotFrontmost</text>
+</g>
+<g data-graph-role="node" data-node-id="F" data-graph-bounds="888.0 4000.0 1128.0 4128.0">
+<rect x="888" y="4000" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="4001" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="4028" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">沒有核對過的目標</text>
+<text x="902.0" y="4049.0" text-anchor="start" font-size="12" fill="#334155">notWholeField／ambiguous</text>
+<text x="902.0" y="4065.5" text-anchor="start" font-size="12" fill="#334155">restoreRange：重設選取範圍</text>
+<text x="902.0" y="4082.0" text-anchor="start" font-size="12" fill="#334155">≤ 10 次×50 ms 直到讀到原文</text>
+<text x="902.0" y="4098.5" text-anchor="start" font-size="12" fill="#334155">仍不行 → 改用目前焦點</text>
+<text x="902.0" y="4115.0" text-anchor="start" font-size="12" fill="#334155">元素再判斷一次（只一次）</text>
+</g>
+<g data-graph-role="node" data-node-id="A1" data-graph-bounds="1164.0 4016.0 1404.0 4112.0">
+<rect x="1164" y="4016" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1165" y="4017" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="1284.0" y="4044" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">setFieldValue</text>
+<text x="1178.0" y="4065.0" text-anchor="start" font-size="12" fill="#334155">純文字欄位，原文只出現</text>
+<text x="1178.0" y="4081.5" text-anchor="start" font-size="12" fill="#334155">一次 → 寫入替換後的</text>
+<text x="1178.0" y="4098.0" text-anchor="start" font-size="12" fill="#334155">整個 AXValue</text>
+</g>
+<g data-graph-role="node" data-node-id="A2" data-graph-bounds="1440.0 3983.0 1680.0 4145.0">
+<rect x="1440" y="3983" width="240" height="162" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="3984" width="5" height="160" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="4011" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">replaceSpans</text>
+<text x="1454.0" y="4032.0" text-anchor="start" font-size="12" fill="#334155">rich text 且位置已核對</text>
+<text x="1454.0" y="4048.5" text-anchor="start" font-size="12" fill="#334155">token 差異 → 最多 8 段</text>
+<text x="1454.0" y="4065.0" text-anchor="start" font-size="12" fill="#334155">（超過就合成 1 段）</text>
+<text x="1454.0" y="4081.5" text-anchor="start" font-size="12" fill="#334155">由後往前；每段先選取</text>
+<text x="1454.0" y="4098.0" text-anchor="start" font-size="12" fill="#334155">並讀回 = 原文才寫</text>
+<text x="1454.0" y="4114.5" text-anchor="start" font-size="12" fill="#334155">⌘V 貼上或 Delete 刪除</text>
+<text x="1454.0" y="4131.0" text-anchor="start" font-size="12" fill="#334155">剪貼簿最後只還原一次</text>
+</g>
+<g data-graph-role="node" data-node-id="A3" data-graph-bounds="1716.0 4008.0 1956.0 4120.0">
+<rect x="1716" y="4008" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1717" y="4009" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1836.0" y="4036" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">setSelectedText</text>
+<text x="1730.0" y="4057.0" text-anchor="start" font-size="12" fill="#334155">選取讀起來 = 原文</text>
+<text x="1730.0" y="4073.5" text-anchor="start" font-size="12" fill="#334155">（原文出現多次時</text>
+<text x="1730.0" y="4090.0" text-anchor="start" font-size="12" fill="#334155">只能靠選取）</text>
+<text x="1730.0" y="4106.5" text-anchor="start" font-size="12" fill="#334155">寫入 kAXSelectedText</text>
+</g>
+<g data-graph-role="node" data-node-id="A4" data-graph-bounds="1992.0 4016.0 2232.0 4112.0">
+<rect x="1992" y="4016" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1993" y="4017" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="2112.0" y="4044" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">pasteIntoRestoredSelection</text>
+<text x="2006.0" y="4065.0" text-anchor="start" font-size="12" fill="#334155">選取已重設並核對</text>
+<text x="2006.0" y="4081.5" text-anchor="start" font-size="12" fill="#334155">→ 剪貼簿 ⌘V</text>
+<text x="2006.0" y="4098.0" text-anchor="start" font-size="12" fill="#334155">rich text 的備援</text>
+</g>
+<g data-graph-role="node" data-node-id="A5" data-graph-bounds="2268.0 4016.0 2508.0 4112.0">
+<rect x="2268" y="4016" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="2269" y="4017" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="2388.0" y="4044" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">selectAllAndPaste</text>
+<text x="2282.0" y="4065.0" text-anchor="start" font-size="12" fill="#334155">欄位全文 = 原文</text>
+<text x="2282.0" y="4081.5" text-anchor="start" font-size="12" fill="#334155">（忽略前後空白）</text>
+<text x="2282.0" y="4098.0" text-anchor="start" font-size="12" fill="#334155">→ ⌘A ⌘V</text>
+</g>
+<g data-graph-role="node" data-node-id="X8" data-graph-bounds="888.0 4205.0 1128.0 4333.0">
+<rect x="888" y="4205" width="240" height="128" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="889" y="4206" width="5" height="126" rx="2.5" fill="#cbd5e1"/>
+<text x="1008.0" y="4233" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">replaceAfterCopyCheck</text>
+<text x="902.0" y="4254.0" text-anchor="start" font-size="12" fill="#334155">沒有 AX 目標時：</text>
+<text x="902.0" y="4270.5" text-anchor="start" font-size="12" fill="#334155">（全選擷取者先 ⌘A）</text>
+<text x="902.0" y="4287.0" text-anchor="start" font-size="12" fill="#334155">⌘C 讀目前的選取</text>
+<text x="902.0" y="4303.5" text-anchor="start" font-size="12" fill="#334155">= 原文 → ⌘V 貼上</text>
+<text x="902.0" y="4320.0" text-anchor="start" font-size="12" fill="#334155">≠ 原文 → 收合，不寫</text>
+</g>
+<g data-graph-role="node" data-node-id="X6" data-graph-bounds="1164.0 4221.0 2508.0 4317.0">
+<rect x="1164" y="4221" width="1344" height="96" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="1165" y="4222" width="5" height="94" rx="2.5" fill="#22d3ee"/>
+<text x="1836.0" y="4249" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">寫入後驗證 afterWrite</text>
+<text x="1178.0" y="4270.0" text-anchor="start" font-size="12" fill="#164e63">readBack：讀 AXValue；Chromium 較晚更新 → 等 200 ms 再讀一次</text>
+<text x="1178.0" y="4286.5" text-anchor="start" font-size="12" fill="#164e63">讀得到 → 必須包含新文字才算成功，否則 unverified</text>
+<text x="1178.0" y="4303.0" text-anchor="start" font-size="12" fill="#164e63">寫入前後都讀不到 → 視為成功；rich text 每段讀回都符合 → 成功</text>
+</g>
+<g data-graph-role="node" data-node-id="NG2" data-graph-bounds="888.0 4410.0 1128.0 4489.0">
+<rect x="888" y="4410" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="1008.0" y="4438" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">沒有寫入</text>
+<text x="1008.0" y="4459.0" text-anchor="middle" font-size="12" fill="#7f1d1d">選取已不是原文</text>
+<text x="1008.0" y="4475.5" text-anchor="middle" font-size="12" fill="#7f1d1d">泡泡重新出現並嗶聲</text>
+</g>
+<g data-graph-role="node" data-node-id="OK" data-graph-bounds="1164.0 4401.0 1404.0 4497.0">
+<rect x="1164" y="4401" width="240" height="96" rx="18" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.5"/>
+<text x="1284.0" y="4429" text-anchor="middle" font-size="14" font-weight="600" fill="#166534">成功</text>
+<text x="1284.0" y="4450.0" text-anchor="middle" font-size="12" fill="#14532d">泡泡關閉，焦點留在來源</text>
+<text x="1284.0" y="4466.5" text-anchor="middle" font-size="12" fill="#14532d">recordFeedback(.replaced)</text>
+<text x="1284.0" y="4483.0" text-anchor="middle" font-size="12" fill="#14532d">觀察模式記下寫入內容</text>
+</g>
+<g data-graph-role="node" data-node-id="X7" data-graph-bounds="1440.0 4393.0 1956.0 4505.0">
+<rect x="1440" y="4393" width="516" height="112" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1698.0" y="4421" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">AX 寫入失敗的降級鏈（最多 8 步）</text>
+<text x="1454.0" y="4442.0" text-anchor="start" font-size="12" fill="#334155">setFieldValue ✗ → setSelectedText → 貼回選取 → 全選貼上</text>
+<text x="1454.0" y="4458.5" text-anchor="start" font-size="12" fill="#334155">replaceSpans ✗ → pasteIntoRestoredSelection → 全選貼上</text>
+<text x="1454.0" y="4475.0" text-anchor="start" font-size="12" fill="#334155">setSelectedText ✗ → pasteIntoRestoredSelection → 全選貼上</text>
+<text x="1454.0" y="4491.5" text-anchor="start" font-size="12" fill="#334155">貼上類 ✗ → unverified</text>
+</g>
+<g data-graph-role="node" data-node-id="NG" data-graph-bounds="1992.0 4410.0 2232.0 4489.0">
+<rect x="1992" y="4410" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="2112.0" y="4438" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">無法確認已寫入</text>
+<text x="2112.0" y="4459.0" text-anchor="middle" font-size="12" fill="#7f1d1d">泡泡重新出現並嗶聲</text>
+<text x="2112.0" y="4475.5" text-anchor="middle" font-size="12" fill="#7f1d1d">「若不對請還原（⌘Z）」</text>
+</g>
+<g data-graph-role="node" data-node-id="L1" data-graph-bounds="60.0 4721.0 300.0 4866.0">
+<rect x="60" y="4721" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="61" y="4722" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="180.0" y="4749" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">recordFeedback</text>
+<text x="74.0" y="4770.0" text-anchor="start" font-size="12" fill="#334155">取代：一字未改 → accepted</text>
+<text x="74.0" y="4786.5" text-anchor="start" font-size="12" fill="#334155">改過 → editedAndAccepted</text>
+<text x="74.0" y="4803.0" text-anchor="start" font-size="12" fill="#334155">複製 → copied</text>
+<text x="74.0" y="4819.5" text-anchor="start" font-size="12" fill="#334155">同條件重寫 → regenerated</text>
+<text x="74.0" y="4836.0" text-anchor="start" font-size="12" fill="#334155">非繁中翻譯 → 不記錄</text>
+<text x="74.0" y="4852.5" text-anchor="start" font-size="12" fill="#334155">記憶關閉 → 什麼都不存</text>
+</g>
+<g data-graph-role="node" data-node-id="L2" data-graph-bounds="336.0 4738.0 576.0 4850.0">
+<rect x="336" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="337" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="456.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">FeedbackCollector</text>
+<text x="350.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">只存文字的 HMAC</text>
+<text x="350.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">（金鑰放鑰匙圈）</text>
+<text x="350.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">24 h 內的重複事件不算</text>
+<text x="350.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">事件保留 ≤ 5000 筆／180 天</text>
+</g>
+<g data-graph-role="node" data-node-id="L3" data-graph-bounds="612.0 4721.0 852.0 4866.0">
+<rect x="612" y="4721" width="240" height="145" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="613" y="4722" width="5" height="143" rx="2.5" fill="#cbd5e1"/>
+<text x="732.0" y="4749" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">MemoryExtractor</text>
+<text x="626.0" y="4770.0" text-anchor="start" font-size="12" fill="#334155">規則比對原文與最終文字</text>
+<text x="626.0" y="4786.5" text-anchor="start" font-size="12" fill="#334155">（不採用模型輸出）</text>
+<text x="626.0" y="4803.0" text-anchor="start" font-size="12" fill="#334155">冠詞・介系詞・片語替換・保留</text>
+<text x="626.0" y="4819.5" text-anchor="start" font-size="12" fill="#334155">權重：接受 0.15</text>
+<text x="626.0" y="4836.0" text-anchor="start" font-size="12" fill="#334155">改過再接受 0.35・複製 0.05</text>
+<text x="626.0" y="4852.5" text-anchor="start" font-size="12" fill="#334155">反證 ×2 削弱相反的記憶</text>
+</g>
+<g data-graph-role="node" data-node-id="L4" data-graph-bounds="888.0 4728.0 1128.0 4860.0">
+<path d="M888,4738 A120.0,10 0 0,1 1128,4738 L1128,4850 A120.0,10 0 0,1 888,4850 Z" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<path d="M888,4738 A120.0,10 0 0,0 1128,4738" fill="none" stroke="#16a34a" stroke-width="1.6"/>
+<text x="1008.0" y="4776" text-anchor="middle" font-size="14" font-weight="600" fill="#14532d">LintLearning.sqlite</text>
+<text x="1008.0" y="4797.0" text-anchor="middle" font-size="12" fill="#166534">memories・events・counters</text>
+<text x="1008.0" y="4813.5" text-anchor="middle" font-size="12" fill="#166534">app 調整</text>
+<text x="1008.0" y="4830.0" text-anchor="middle" font-size="12" fill="#166534">短期 7 天；證據 ≥ 1 轉長期</text>
+<text x="1008.0" y="4846.5" text-anchor="middle" font-size="12" fill="#166534">半衰期 90／180／365 天</text>
+</g>
+<g data-graph-role="node" data-node-id="L5" data-graph-bounds="1164.0 4738.0 1404.0 4850.0">
+<rect x="1164" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1165" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1284.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Dreaming 整併</text>
+<text x="1178.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">MemoryDreamCoordinator</text>
+<text x="1178.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">背景分群、合併成通則</text>
+<text x="1178.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">使用者等建議時讓路</text>
+<text x="1178.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">淡掉的記憶封存</text>
+</g>
+<g data-graph-role="node" data-node-id="O1" data-graph-bounds="1440.0 4738.0 1680.0 4850.0">
+<rect x="1440" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1441" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1560.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">FieldObserver（觀察模式）</text>
+<text x="1454.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">建議出現後追蹤該欄位</text>
+<text x="1454.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">每 100 ms 讀 AXValue</text>
+<text x="1454.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">讀一次 &gt; 500 ms → 放棄</text>
+<text x="1454.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">文字只在記憶體，用完即丟</text>
+</g>
+<g data-graph-role="node" data-node-id="O2" data-graph-bounds="1716.0 4738.0 1956.0 4850.0">
+<rect x="1716" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1717" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="1836.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">FieldSessionTracker</text>
+<text x="1730.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">判定：採用・改後採用</text>
+<text x="1730.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">看過沒用・已送出</text>
+<text x="1730.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">閒置 10 分鐘結束</text>
+<text x="1730.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">→ recordObservation</text>
+</g>
+<g data-graph-role="node" data-node-id="O3" data-graph-bounds="1992.0 4738.0 2232.0 4850.0">
+<rect x="1992" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1993" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="2112.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">AppAdjustment（每個 app）</text>
+<text x="2006.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">安靜：不主動準備建議</text>
+<text x="2006.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">慣用語氣：當預設語氣</text>
+<text x="2006.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">AppModel 每分鐘讀回</text>
+<text x="2006.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">→ ① 安靜 app・③ 語氣</text>
+</g>
+<g data-graph-role="node" data-node-id="L6" data-graph-bounds="2268.0 4738.0 2508.0 4850.0">
+<rect x="2268" y="4738" width="240" height="112" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="2269" y="4739" width="5" height="110" rx="2.5" fill="#cbd5e1"/>
+<text x="2388.0" y="4766" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">MemoryRetriever</text>
+<text x="2282.0" y="4787.0" text-anchor="start" font-size="12" fill="#334155">每小時或有變更時重建</text>
+<text x="2282.0" y="4803.5" text-anchor="start" font-size="12" fill="#334155">觸發詞 n-gram ＋ 習慣</text>
+<text x="2282.0" y="4820.0" text-anchor="start" font-size="12" fill="#334155">相反的記憶只取證據強者</text>
+<text x="2282.0" y="4836.5" text-anchor="start" font-size="12" fill="#334155">→ ③ 個人化</text>
+</g>
+<g data-graph-role="node" data-node-id="T5" data-graph-bounds="1164.0 262.0 1404.0 407.0">
+<rect x="1164" y="262" width="240" height="145" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="1165" y="263" width="5" height="143" rx="2.5" fill="#93c5fd"/>
+<text x="1284.0" y="290" text-anchor="middle" font-size="14" font-weight="600" fill="#1e3a8a">⌥⌘L 完整面板</text>
+<text x="1178.0" y="311.0" text-anchor="start" font-size="12" fill="#334155">首次設定未完成 → 設定視窗</text>
+<text x="1178.0" y="327.5" text-anchor="start" font-size="11.5" class="mono" fill="#334155">capture(allowSelectAll,</text>
+<text x="1178.0" y="344.0" text-anchor="start" font-size="11.5" class="mono" fill="#334155">        focusedField: true)</text>
+<text x="1178.0" y="360.5" text-anchor="start" font-size="12" fill="#334155">讀完文字才 showFull()</text>
+<text x="1178.0" y="377.0" text-anchor="start" font-size="12" fill="#334155">（之後焦點屬於 Lint）</text>
+<text x="1178.0" y="393.5" text-anchor="start" font-size="12" fill="#334155">沒讀到 → 面板供手動輸入</text>
+</g>
+<g data-graph-role="node" data-node-id="A5" data-graph-bounds="2268.0 4016.0 2508.0 4112.0">
+<rect x="2268" y="4016" width="240" height="96" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="2269" y="4017" width="5" height="94" rx="2.5" fill="#cbd5e1"/>
+<text x="2388.0" y="4044" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">selectAllAndPaste</text>
+<text x="2282.0" y="4065.0" text-anchor="start" font-size="12" fill="#334155">欄位全文 = 原文</text>
+<text x="2282.0" y="4081.5" text-anchor="start" font-size="12" fill="#334155">（忽略前後空白）</text>
+<text x="2282.0" y="4098.0" text-anchor="start" font-size="12" fill="#334155">→ ⌘A ⌘V</text>
+</g>
+<g data-graph-role="node" data-node-id="END" data-graph-bounds="1992.0 832.0 2232.0 911.0">
+<rect x="1992" y="832" width="240" height="79" rx="18" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="2112.0" y="860" text-anchor="middle" font-size="14" font-weight="600" fill="#991b1b">找不到可檢查的文字</text>
+<text x="2112.0" y="881.0" text-anchor="middle" font-size="12" fill="#7f1d1d">泡泡提示：請先選取，</text>
+<text x="2112.0" y="897.5" text-anchor="middle" font-size="12" fill="#7f1d1d">或把游標放進輸入框</text>
+</g>
+<g data-graph-role="node" data-node-id="R7" data-graph-bounds="1716.0 1008.0 1956.0 1104.0">
+<rect x="1716" y="1008" width="240" height="96" rx="9" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<rect x="1717" y="1009" width="5" height="94" rx="2.5" fill="#22d3ee"/>
+<text x="1836.0" y="1036" text-anchor="middle" font-size="14" font-weight="600" fill="#155e75">⌘A ⌘C 讀整欄</text>
+<text x="1730.0" y="1057.0" text-anchor="start" font-size="12" fill="#164e63">→ 鍵收合選取</text>
+<text x="1730.0" y="1073.5" text-anchor="start" font-size="12" fill="#164e63">≤ 4000 字</text>
+<text x="1730.0" y="1090.0" text-anchor="start" font-size="12" fill="#164e63">selectedAll = true</text>
+</g>
+<text class="lbl" data-graph-role="label" data-owner="T1-T2" x="318.0" y="327.0" text-anchor="middle" font-size="12" font-weight="600" fill="#9333ea">打字</text>
+<text class="lbl" data-graph-role="label" data-owner="D1-D2" x="318.0" y="864.0" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D2-P3" x="594.0" y="863.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D4-D5" x="1146.0" y="863.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D5-D6" x="1422.0" y="863.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D6-D7" x="1698.0" y="864.0" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D7-END" x="1974.0" y="863.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="D1-SKIP" x="188.0" y="974.0" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="D2-SKIP" x="464.0" y="985.2" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="D4-R4" x="1016.0" y="965.5" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="D5-R5" x="1292.0" y="961.5" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="D6-R6" x="1568.0" y="970.0" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="D7-R7" x="1844.0" y="965.5" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="CR-Q0" x="948.0" y="1313.0" text-anchor="end" font-size="12" font-weight="600" fill="#2563eb">CaptureResult</text>
+<text class="lbl" data-graph-role="label" data-owner="Q1-Q2" x="594.0" y="1536.0" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">有</text>
+<text class="lbl" data-graph-role="label" data-owner="Q1-Q1N" x="464.0" y="1671.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">沒有</text>
+<text class="lbl" data-graph-role="label" data-owner="Q3-Q4" x="1146.0" y="1536.0" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="Q3-Q3Y" x="1016.0" y="1671.0" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">有（⌥⌘K／chip）</text>
+<text class="lbl" data-graph-role="label" data-owner="Q4-Q5" x="1422.0" y="1536.0" text-anchor="middle" font-size="12" font-weight="600" fill="#2563eb">本機</text>
+<text class="lbl" data-graph-role="label" data-owner="Q4-Q4N" x="1292.0" y="1675.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">都不可用</text>
+<text class="lbl" data-graph-role="label" data-owner="Q4-Q6" x="1560.0" y="1434.0" text-anchor="middle" font-size="12" font-weight="600" fill="#2563eb">Apple Intelligence</text>
+<text class="lbl" data-graph-role="label" data-owner="Q5-Q5A" x="1568.0" y="1657.0" text-anchor="start" font-size="12" font-weight="600" fill="#059669">依參數啟動</text>
+<text class="lbl" data-graph-role="label" data-owner="MEM-Q7" x="2120.0" y="1676.5" text-anchor="start" font-size="12" font-weight="600" fill="#059669">讀記憶</text>
+<text class="lbl" data-graph-role="label" data-owner="Q8-M1" x="2376.0" y="1933.0" text-anchor="end" font-size="12" font-weight="600" fill="#2563eb">ChatRequest（system＋user）</text>
+<text class="lbl" data-graph-role="label" data-owner="M1-M2" x="318.0" y="2189.0" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="M1-S1" x="188.0" y="2320.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="M5-M6" x="1422.0" y="2189.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">有</text>
+<text class="lbl" data-graph-role="label" data-owner="M7-M8" x="1974.0" y="2189.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">有</text>
+<text class="lbl" data-graph-role="label" data-owner="M5-M9" x="1776.0" y="2032.0" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">沒有問題 → accepted</text>
+<text class="lbl" data-graph-role="label" data-owner="M7-M9" x="2092.0" y="2058.0" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">沒有 → acceptedAfterRetry</text>
+<text class="lbl" data-graph-role="label" data-owner="M3-M2" x="528.0" y="2347.0" text-anchor="end" font-size="12" font-weight="600" fill="#9333ea">context 超出 → 對半再切（≤ 2 層）</text>
+<text class="lbl" data-graph-role="label" data-owner="M3-P1" x="770.0" y="2407.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">generate()</text>
+<text class="lbl" data-graph-role="label" data-owner="M6-P1" x="1552.0" y="2535.0" text-anchor="end" font-size="12" font-weight="600" fill="#dc2626">重試</text>
+<text class="lbl" data-graph-role="label" data-owner="S1-P1" x="250.0" y="2642.0" text-anchor="middle" font-size="12" font-weight="600" fill="#2563eb">stream()</text>
+<text class="lbl" data-graph-role="label" data-owner="P1-P6" x="680.0" y="2753.5" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">.appleIntelligence</text>
+<text class="lbl" data-graph-role="label" data-owner="M9-OUT" x="2396.0" y="2423.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">檢查後的文字</text>
+<text class="lbl" data-graph-role="label" data-owner="OUT-U1" x="2376.0" y="3022.0" text-anchor="end" font-size="12" font-weight="600" fill="#2563eb">建議文字</text>
+<text class="lbl" data-graph-role="label" data-owner="U2-U3" x="594.0" y="3236.5" text-anchor="middle" font-size="12" font-weight="600" fill="#2563eb">泡泡</text>
+<text class="lbl" data-graph-role="label" data-owner="U2-U4" x="464.0" y="3358.5" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">面板</text>
+<text class="lbl" data-graph-role="label" data-owner="U8-U9" x="1974.0" y="3236.5" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">重寫</text>
+<text class="lbl" data-graph-role="label" data-owner="U8-U10" x="2112.0" y="3147.0" text-anchor="middle" font-size="12" font-weight="600" fill="#9333ea">複製／關閉</text>
+<text class="lbl" data-graph-role="label" data-owner="U8-X1" x="1824.0" y="3559.0" text-anchor="end" font-size="12" font-weight="600" fill="#2563eb">⏎ 取代：replaceOriginal</text>
+<text class="lbl" data-graph-role="label" data-owner="X1-X2" x="318.0" y="3789.5" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="X1-N1" x="188.0" y="3936.5" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="X3-X4" x="870.0" y="3790.0" text-anchor="middle" font-size="12" font-weight="600" fill="#16a34a">是</text>
+<text class="lbl" data-graph-role="label" data-owner="X3-N3" x="740.0" y="3932.5" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">否</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-A1" x="1234.0" y="3975.0" text-anchor="end" font-size="12" font-weight="600" fill="#2563eb">唯一出現</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-A2" x="1506.0" y="3964.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">rich text</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-A3" x="1782.0" y="3949.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">選取吻合</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-A4" x="2058.0" y="3934.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">已還原選取</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-A5" x="2334.0" y="3919.0" text-anchor="start" font-size="12" font-weight="600" fill="#2563eb">全文=原文</text>
+<text class="lbl" data-graph-role="label" data-owner="X5-F" x="1016.0" y="3975.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">沒有目標</text>
+<text class="lbl" data-graph-role="label" data-owner="F-X8" x="1016.0" y="4170.5" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">仍無目標</text>
+<text class="lbl" data-graph-role="label" data-owner="X8-NG2" x="956.0" y="4367.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">≠ 原文</text>
+<text class="lbl" data-graph-role="label" data-owner="X8-OK" x="1086.0" y="4349.0" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">= 原文，已貼上</text>
+<text class="lbl" data-graph-role="label" data-owner="X6-OK" x="1342.0" y="4363.0" text-anchor="start" font-size="12" font-weight="600" fill="#16a34a">確認</text>
+<text class="lbl" data-graph-role="label" data-owner="X6-X7" x="1706.0" y="4359.0" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">AX 寫入失敗 → 換下一招</text>
+<text class="lbl" data-graph-role="label" data-owner="X7-NG" x="1974.0" y="4441.0" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">用盡</text>
+<text class="lbl" data-graph-role="label" data-owner="X6-NG" x="2170.0" y="4367.5" text-anchor="start" font-size="12" font-weight="600" fill="#dc2626">讀到但沒有新文字</text>
+<text class="lbl" data-graph-role="label" data-owner="OK-L1" x="1272.0" y="4571.0" text-anchor="end" font-size="12" font-weight="600" fill="#059669">replaced（寫入內容）</text>
+<text class="lbl" data-graph-role="label" data-owner="L3-L4" x="870.0" y="4785.5" text-anchor="middle" font-size="12" font-weight="600" fill="#059669">寫入</text>
+<text class="lbl" data-graph-role="label" data-owner="L4-L5" x="1146.0" y="4786.0" text-anchor="middle" font-size="12" font-weight="600" fill="#9333ea">背景</text>
+<text class="lbl" data-graph-role="label" data-owner="L4-L6" x="1698.0" y="4696.0" text-anchor="middle" font-size="12" font-weight="600" fill="#059669">讀取記憶</text>
+<text class="lbl" data-graph-role="label" data-owner="O2-L4" x="1422.0" y="4899.0" text-anchor="middle" font-size="12" font-weight="600" fill="#059669">recordObservation</text>
+<g data-graph-role="legend" id="legend" transform="translate(30,4942)">
+<rect x="0" y="0" width="2500" height="150" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="26" y="34" font-size="16" font-weight="700" fill="#1e293b">圖例 legend</text>
+<line x1="26" y1="62" x2="80" y2="62" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+<text x="92" y="66" font-size="13" fill="#334155">主流程</text>
+<line x1="326" y1="62" x2="380" y2="62" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+<text x="392" y="66" font-size="13" fill="#334155">是／成功分支</text>
+<line x1="626" y1="62" x2="680" y2="62" stroke="#dc2626" stroke-width="1.7" marker-end="url(#arrow-red)"/>
+<text x="692" y="66" font-size="13" fill="#334155">否／例外分支</text>
+<line x1="926" y1="62" x2="980" y2="62" stroke="#059669" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#arrow-teal)"/>
+<text x="992" y="66" font-size="13" fill="#334155">資料寫入與讀取</text>
+<line x1="1226" y1="62" x2="1280" y2="62" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-purple)"/>
+<text x="1292" y="66" font-size="13" fill="#334155">背景或非同步</text>
+<line x1="1526" y1="62" x2="1580" y2="62" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-gray)"/>
+<text x="1592" y="66" font-size="13" fill="#334155">裝置端推論程序</text>
+<rect x="26" y="96" width="48" height="28" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<text x="86" y="115" font-size="13" fill="#334155">觸發</text>
+<rect x="226" y="96" width="48" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="286" y="115" font-size="13" fill="#334155">處理步驟</text>
+<polygon points="434,96 466,96 474,110 466,124 434,124 426,110" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+<text x="486" y="115" font-size="13" fill="#334155">判斷</text>
+<rect x="626" y="96" width="48" height="28" rx="6" fill="#ecfeff" stroke="#22d3ee" stroke-width="1.5"/>
+<text x="686" y="115" font-size="13" fill="#334155">中間結果</text>
+<rect x="826" y="96" width="48" height="28" rx="12" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.5"/>
+<text x="886" y="115" font-size="13" fill="#334155">成功</text>
+<rect x="1026" y="96" width="48" height="28" rx="12" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="1086" y="115" font-size="13" fill="#334155">拒絕／錯誤</text>
+<rect x="1226" y="96" width="48" height="28" rx="6" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1286" y="115" font-size="13" fill="#334155">模型程序</text>
+<path d="M1426,101 A24,5 0 0,1 1474,101 L1474,121 A24,5 0 0,1 1426,121 Z" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+<path d="M1426,101 A24,5 0 0,0 1474,101" fill="none" stroke="#16a34a" stroke-width="1.5"/>
+<text x="1486" y="115" font-size="13" fill="#334155">資料庫</text>
+<rect x="1626" y="96" width="48" height="28" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="1686" y="115" font-size="13" fill="#334155">補充說明</text>
+</g>
+</svg>
+
+</div>
+</div>
+<figcaption>圖 1　Lint 的完整流程：① 觸發 → ② 擷取 → ③ 請求準備 → ④ 模型呼叫 → ⑤ 呈現 → ⑥ 取代 → ⑦ 學習。六角形是判斷，紅框是拒絕或錯誤，綠框是成功，紫框是模型程序。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="trigger">2. ① 觸發</h2>
+
+<p>Lint 有四種開始讀文字的方式。熱鍵預設是 <code>⌥⌘K</code> 與 <code>⌥⌘L</code>，可在設定中改綁（<code>KeyboardShortcuts</code>，放開按鍵時觸發）。</p>
+
+<table>
+<tr><th>觸發</th><th>讀文字的方式</th><th>結果顯示在</th><th>推理強度</th></tr>
+<tr><td>即時監看（預設開啟）</td><td>只用 AX：<code>peekAXSelection()</code>、<code>peekAXFocusedSnippet()</code></td><td>欄位旁的 chip，背景預取</td><td><code>low</code></td></tr>
+<tr><td>點 chip</td><td>沿用 chip 那次擷取</td><td>小泡泡</td><td><code>low</code></td></tr>
+<tr><td><code>⌥⌘K</code></td><td>待用 chip → peek 游標段落 → peek 選取 → <code>capture(allowSelectAll: true)</code></td><td>小泡泡</td><td><code>low</code></td></tr>
+<tr><td><code>⌥⌘L</code></td><td><code>capture(allowSelectAll: true, focusedField: true)</code></td><td>完整面板</td><td>設定值</td></tr>
+</table>
+
+<h3>2.1 即時監看（SelectionMonitor）</h3>
+<p>只要「選取時提示」或「打字時監看」其中一個開著，且 Lint 有輔助功能權限，<code>SelectionMonitor</code> 就每 100 ms 看一次焦點欄位：</p>
+<ul>
+<li>前景是 Lint 自己時不處理；前景是密碼管理員（denylist）或觀察模式學到的「安靜 app」時也不處理，原本的 chip 在 450 ms 寬限後收起。</li>
+<li><strong>選取路徑</strong>：AX 讀得到選取，且同一段選取維持 180 ms。</li>
+<li><strong>打字路徑</strong>：讀游標所在段落，且 <code>TextLanguage.shouldAutoWatchTyping</code> 判斷以拉丁字母為主（純英文至少 6 個字母；中英混合時拉丁字母至少 8 個且占 55% 以上），並在文字停止變動 500 ms 後才處理。中文為主的段落不自動監看，但熱鍵仍可用於任何語言。</li>
+<li>去掉前後空白後少於 8 字不處理。文字還在變動時，已顯示的 chip 會先收起，避免蓋住正在打的字。</li>
+<li>泡泡或面板開著時監看暫停，避免讀到 Lint 自己的視窗。</li>
+</ul>
+
+<h3>2.2 打字時先喚醒模型</h3>
+<p>文字一變動，<code>onTyping</code> 做兩件事：</p>
+<ol>
+<li><code>warmUpIfIdle()</code>：距上次使用模型超過 60 秒時，送一個 <code>max_tokens = 1</code> 的請求，system prompt 和下一個真正的請求相同。<code>llama-server</code> 閒置時可能已釋放模型記憶體，重新載入要 4–13 秒；先送出可讓載入和打字同時進行，也讓 prompt 前綴先進快取。Apple Intelligence 不做這一步：實測 <code>prewarm</code> 沒有可量測的差別。</li>
+</ol>
+
+<h3>2.3 chip 與背景預取</h3>
+<p>文字穩定後，<code>showSelectionChip</code> 在欄位外（下方優先，空間不夠才放上方）顯示 chip，並立刻 <code>beginPrefetch</code>：背景先問模型，chip 標題依序是「檢查」→「準備中」→「已就緒」。使用者點 chip 或按 <code>⌥⌘K</code> 時，若預取已完成就直接顯示，還在跑就把串流接到泡泡上。關掉「在欄位旁顯示 chip」時只預取、不顯示 chip。</p>
+
+<h3>2.4 熱鍵前的首次設定檢查</h3>
+<p>請求該送到 Lint 的本機 AI、模型卻還沒裝好，或請求會送到本機 AI、但 Lint 還沒有輔助功能權限時（<code>onboardingPending</code>），按 <code>⌥⌘K</code>／<code>⌥⌘L</code> 會打開「設定本機 AI」視窗，而不是顯示連線錯誤。<code>⌥⌘K</code> 另外會解除該 app 被觀察模式設成「安靜」的狀態：使用者主動要求建議，代表在這個 app 裡需要 Lint。</p>
+
+<h3>2.5 <code>⌥⌘L</code> 的順序為什麼是「先讀、再開面板」</h3>
+<p>面板一顯示，Lint 就成為前景 app，系統的焦點元素也會變成 Lint 自己的視窗。所以 <code>captureAndStream</code> 先擷取，再呼叫 <code>showFull()</code>。沒讀到文字時面板照樣打開，讓使用者直接輸入。</p>
+
+<!-- ============================================================ -->
+<h2 id="capture">3. ② 文字偵測與擷取</h2>
+
+<p><code>TextCaptureService.capture()</code> 按固定順序嘗試，第一個成功的結果就是答案。順序依「對使用者干擾最小」排列：AX 讀取不動任何東西，剪貼簿會短暫改動剪貼簿，全選會改變欄位的選取狀態。</p>
+
+<ol class="steps">
+<li><strong>denylist</strong>：前景 app 是 1Password（新舊版）、Bitwarden、KeePassXC、Passwords 或鑰匙圈存取 → 不讀，結束。</li>
+<li><strong>密碼欄</strong>：焦點元素的 subrole 是 <code>AXSecureTextField</code>（或含 <code>secure</code>）→ 不讀，結束。</li>
+<li><strong>喚醒網頁 AX 樹</strong>：Chromium／Electron 的 app（瀏覽器、Slack、SeaTalk、ChatGPT…）要等輔助程式要求，才會建立網頁內容的 AX 樹。Lint 對每個 PID 只設一次 <code>AXManualAccessibility</code>（Electron）與 <code>AXEnhancedUserInterface</code>（Chromium）。判斷方式是看 bundle 裡有沒有 <code>Electron Framework.framework</code>、Info.plist 有沒有 <code>ElectronAsarIntegrity</code>／<code>ChromiumBaseVersion</code>，或主類別是否為 <code>CrApplication</code>。原生 app 不設，因為 <code>AXEnhancedUserInterface</code> 會改變它們的視窗行為。</li>
+<li><strong>AX 選取</strong>：讀系統焦點元素的 <code>kAXSelectedText</code>（去空白後非空）與 <code>kAXSelectedTextRange</code>。結果帶有可寫回的 AX 元素與 UTF-16 範圍。</li>
+<li><strong>游標所在段落</strong>（<code>focusedField</code> 模式）：沒有選取時讀整個 <code>AXValue</code>，從游標往前後找換行符（<code>\n</code>、<code>\r</code>），切出游標所在段落。段落超過 1000 個 UTF-16 單位時，保留結尾在游標後 40 個單位以內的一段（剛打的字）。去空白後至少 8 字。<code>selectedRange</code> 記段落在整欄中的位置，取代時用得到；<code>chipAnchorRange</code> 記游標位置，用來定位 chip。</li>
+<li><strong>剪貼簿 <code>⌘C</code></strong>：先把剪貼簿所有項目、所有型別完整備份，送出 <code>⌘C</code>，最多等 300 ms（12 × 25 ms）看 <code>changeCount</code> 有沒有變，讀完立刻還原。只接受這次 <code>⌘C</code> 剛放上去的文字，不會拿剪貼簿裡原有的舊內容充數。</li>
+<li><strong>全選</strong>（<code>allowSelectAll</code>）：只在焦點角色是文字欄位類（<code>AXTextArea</code>、<code>AXTextField</code>、<code>AXComboBox</code>、<code>AXWebArea</code>、<code>AXGroup</code>、<code>AXScrollArea</code>、<code>AXUnknown</code>）時才做，否則 <code>⌘A</code> 可能選到檔案或表格列。送 <code>⌘A</code>、等 80 ms、<code>⌘C</code>，再按 → 收合選取，避免下一個按鍵把整欄蓋掉。超過 4000 字不採用。</li>
+</ol>
+
+<div class="callout warn">按鍵一律送到 HID 事件層（<code>CGEvent.post(tap: .cghidEventTap)</code>），不用 <code>postToPid</code>：Electron／Chrome 的焦點在輔助行程裡，送給主行程的按鍵會被忽略。</div>
+
+<h3>3.1 CaptureResult 與定位</h3>
+<p>擷取結果存成 <code>lastCapture</code>，欄位有 <code>text</code>、<code>axElement</code>、<code>sourceAppPID</code>、<code>selectedRange</code>、<code>chipAnchorRange</code>、<code>usedClipboardFallback</code>、<code>selectedAll</code>。取代時就靠這些資訊回到原本的欄位。</p>
+<p>泡泡與 chip 的位置在顯示時算一次就固定（Lint 取得焦點後，AX 會開始回報 Lint 自己的元素）。優先用 AX 的 <code>kAXBoundsForRangeParameterizedAttribute</code> 取得游標框，但會丟掉明顯錯誤的值（例如回報 {0,0,0,0}，或整個控制項的外框）。寬而矮的聊天輸入列裡，AX 常把游標報在送出按鈕那側，這時改用估算的文字結尾。最後才退回最近一次放開滑鼠的位置。泡泡依序嘗試欄位下方、上方、左右兩側，永遠不蓋住欄位。</p>
+
+<!-- ============================================================ -->
+<h2 id="prepare">4. ③ 請求準備</h2>
+
+<h3>4.1 只校對英文</h3>
+<p>Lint 的校對只處理英文。以下條件同時成立時，請求不會送出，也不會喚醒本機模型，畫面直接顯示「Lint 只校對英文，這段文字裡沒有英文。」：任務是校對；語氣不是會把任何語言寫成英文的 native 系列；文字裡沒有英文字母，或者文字是用拉丁字母書寫的其他語言（且不是以其他文字系統為主）。URL 或路徑裡的字母不算英文（只看 <code>TextScript.prose</code> 去掉 URL、路徑與程式碼後的內容）。</p>
+
+<h3>4.2 語氣（tone）的解析</h3>
+<p>任務有三種：校對潤飾、翻譯、自訂 prompt。選單上的語氣有五種：保留語氣、道地（校對的預設值）、正式、輕鬆、簡潔；翻譯沒有「道地」，自訂 prompt 不用語氣。每個任務各自記住上次的語氣。自動建議時，觀察模式若學到這個 app 慣用的語氣，校對會優先用它。</p>
+<p>實際送出的語氣由 <code>WritingTone.effective(for:mode:mixed:)</code> 依文字決定：</p>
+<table>
+<tr><th>文字</th><th>選單語氣：道地／正式／輕鬆／簡潔</th><th>選單語氣：保留語氣</th></tr>
+<tr><td>英文</td><td>原語氣：改英文</td><td>保留語氣</td></tr>
+<tr><td>中文或其他文字系統（韓、日、泰…），沒有英文</td><td>native 系列：理解意思後寫成英文</td><td>不送出（見 4.1）</td></tr>
+<tr><td>中文或其他文字系統，混有英文</td><td>依設定：全部寫成英文（預設，native 系列），或保留其他語言只改英文（原語氣）</td><td>只改英文</td></tr>
+<tr><td>用拉丁字母書寫的其他語言（越南文、印尼文…）</td><td>native 系列</td><td>不送出</td></tr>
+</table>
+<p>判斷依據（<code>TextScript</code>）：漢字占字母數超過 0.5 算中文，低於 0.1 算拉丁文，之間算混合；其他文字系統的字母占 0.3 以上算該語言；全拉丁字母的文字，只有在 Apple 的語言辨識有 0.9 以上的把握、且至少 6 個字母時，才算其他語言。門檻定得保守是因為實測時，辨識器會把簡短或口語的英文（如「Hi Alice, can u send me the file asap」）猜成波蘭文或印尼文，但把握度達不到 0.9。</p>
+
+<h3>4.3 請求鍵與預取重用</h3>
+<p><code>WritingRequestKey</code> 由原文、任務、實際語氣、自訂 prompt 與翻譯語言組成。點 chip 或按 <code>⌥⌘K</code> 時，只有鍵完全相同的預取才會被沿用。若使用者在預取期間從選單換了任務或語氣，舊的預取回答的是另一個問題，會被捨棄並重新請求。</p>
+
+<h3>4.4 引擎路由</h3>
+<table>
+<tr><th>使用者的選擇</th><th>路由結果</th></tr>
+<tr><td>自動</td><td>Apple Intelligence 可用就用它；否則用 Lint 的本機 AI，但只限已安裝完成的情況，絕不因為 Apple 不可用就自動開始下載。例外：中文或其他語言寫成英文的 native 校對，本機 AI 就緒時優先用本機模型（實測 Apple 的模型在 29 段英文中約有 3 段回覆了文字內容而不是改寫它）。</td></tr>
+<tr><td>Apple Intelligence</td><td>只用 Apple；不可用時說明原因。</td></tr>
+<tr><td>Lint 本機 AI</td><td>使用 Lint 啟動的模型。</td></tr>
+<tr><td>都不可用</td><td>顯示友善錯誤；適合時附「設定本機 AI」按鈕。</td></tr>
+</table>
+<p>請求一旦走 Apple Intelligence，Lint 會停掉自己啟動的 <code>llama-server</code>（<code>releaseForAppleIntelligence</code>）。曾在 16 GB 的 Mac 上看過：記憶體吃緊時，<code>llama-server</code> 佔著 Gemma 4 E4B，Apple 的模型就回報 context 大小為 0 而失敗。這個因果沒有被證實，但釋放記憶體本身就是合理的做法。</p>
+
+<h3>4.5 確保本機伺服器在跑</h3>
+<p>啟動時先確認監聽埠屬於 Lint 的子行程，並確認 <code>/v1/models</code> 拒絕未帶金鑰的請求、接受 Lint 的金鑰。行程存活期間，<code>ensureServerRunning()</code> 沿用該行程的驗證狀態，每次送出前仍會重新核對監聽埠與行程。開始推論會重設閒置檢查時間，預計卸載時才查詢 <code>/props</code>。開啟選單與喚醒期間也會更新狀態。伺服器沒在跑且開啟了自動啟動時，Lint 會用以下參數啟動內建的 llama.cpp：</p>
+<pre><code>llama-server -m &lt;GGUF&gt; --alias &lt;模型名稱&gt;
+  --host 127.0.0.1 --port 8000
+  --api-key-file /dev/stdin                   # 金鑰從標準輸入給，不出現在參數裡
+  --no-cors-credentials --cors-origins http://lint.invalid
+  --jinja --no-skip-chat-parsing
+  -ngl 99 -fa on -c 8192 -np 1 -t 6
+  -ctk q8_0 -ctv q8_0 -b 512 -ub 256
+  --lazy-mode on --cache-ram 128
+  --reasoning off                             # Gemma 4、Qwen3 的設定檔
+  --sleep-idle-seconds 300                    # 預設 5 分鐘閒置釋放，可改</code></pre>
+<table>
+<tr><th>參數</th><th>原因</th></tr>
+<tr><td><code>--host 127.0.0.1</code>、金鑰、CORS 鎖定</td><td>Lint 自己的層級，設定介面不能改：伺服器只聽本機、只回應 Lint。金鑰每個 Lint 行程產生一次，只存在記憶體；放在參數裡任何使用者都看得到，診斷日誌也會記下來。沒有 CORS 參數時，b11046 會把收到的任何 Origin 原樣回給瀏覽器。</td></tr>
+<tr><td><code>--alias</code></td><td>否則 <code>/v1/models</code> 會回傳模型檔的絕對路徑，路徑裡含使用者名稱。</td></tr>
+<tr><td><code>-ngl 99</code>、<code>-fa on</code></td><td>Apple Silicon 是統一記憶體，把層留在 CPU 省不到記憶體；Flash Attention 也是量化 KV 快取的前提。</td></tr>
+<tr><td><code>-c 8192</code>、<code>-ctk/-ctv q8_0</code>、<code>-np 1</code></td><td>夠長的 context、較省記憶體的 KV 快取、單一 slot（請求排隊，見 5.3）。</td></tr>
+<tr><td><code>--lazy-mode on</code></td><td>Gemma 4 E4B 的逐層嵌入（4.8 GiB 中占 2.15 GiB）改成每個 token 讀一列，而不是整個載入：常駐記憶體少約 2 GB，記憶體吃緊時的載入時間從 12–20 秒降到 6–8 秒。</td></tr>
+<tr><td><code>--cache-ram 128</code></td><td>b11046 的 prompt 快取預設可長到 8 GiB，模型睡眠時也不釋放。實測每校對一段較長的文字約多存 83 MiB，之後從未用到；校對 30 段後伺服器從 343 MB 長到 2 GB。128 MiB 仍放得下 Lint 常切換的幾個任務的 prompt。</td></tr>
+<tr><td>使用者的「額外參數」</td><td>最後才套用，會覆蓋 Lint 的同名調校參數；但 <code>--host</code>、<code>--api-key*</code>、<code>--cors-*</code> 一律被過濾，環境變數裡的 <code>LLAMA_API_KEY</code> 與 <code>LLAMA_ARG_*</code> 也會被拿掉。</td></tr>
+</table>
+<p>載入 4–5 GB 的模型在記憶體吃緊的 Mac 上可能要好幾分鐘，所以最多等 10 分鐘；逾時也不殺掉行程，下次請求會接手同一個正在載入的行程。啟動前若發現埠已被占用，Lint 會提示更換埠，不會接管或停止其他服務。模型第一次載入後，Lint 會在背景把下載時寫得很零散的模型檔重寫成連續的一份（先比對 SHA-256，且只在空間夠放第二份時才做），下次載入會更快。</p>
+
+<h3>4.6 組 system prompt</h3>
+<ul>
+<li>使用者在設定中覆寫過該任務與語氣的 prompt，就用覆寫版本。</li>
+<li>否則依提供者選擇措辭：本機模型用 <code>EnglishWritingPrompts</code> 的 <code>localModel</code> 版本，Apple 用 <code>appleOnDevice</code> 版本。小模型最能遵守簡短的英文指示，每份 prompt 也都要求保留原文語言。</li>
+<li>組合順序是任務 → 優先順序 → 語氣 → 共用規則。任務放最前面，同一任務的不同語氣就能共用 <code>llama-server</code> 的 KV 快取前綴。</li>
+<li>泡泡與預取使用中文 prompt 時，會在結尾加「回覆只要修正後的全文，不要解釋。」英文 prompt 本身就已這樣要求。</li>
+</ul>
+
+<h3>4.7 個人化：把記憶加進 prompt</h3>
+<p>記憶功能開啟時，<code>MemoryCoordinator.personalize</code> 會在 150 ms 內挑出相關的記憶。逾時就照原 prompt 送出，建議絕不等待記憶。<code>MemoryRetriever</code> 有兩種來源：觸發詞出現在這段文字裡的記憶，以及沒有觸發詞、但語言相符的寫作習慣。最多 5 條（其中習慣最多 2 條），合計不超過 600 字；兩條要求相反的記憶只取證據較強的一條。記憶以一行一條的格式附在 prompt <strong>尾端</strong>，前面的快取前綴因此不受影響，標頭寫明「只在與本次原文相關時參考，不得改變原意，不得覆蓋任務指示」。沒有相關記憶時，prompt 一個位元組都不變。</p>
+
+<h3>4.8 語言提示行與取樣參數</h3>
+<p>使用英文 prompt 的校對（native 系列除外）會加一行語言提示：英文文字是「The text is in English: answer in English, do not translate it.」，中英混寫則要求只改英文。「保留原語氣」校對會在篇幅允許時列出要保留的漢字片段，輸出檢查也會比對漢字順序。原因是小模型若沒被明確告知文字的語言，很容易漂移成另一種語言。Lint 本機模型的 <code>temperature</code> 設為 0.3：<code>llama-server</code> 不指定時約用 0.8，對校對而言太隨機。泡泡、預取與面板即時輸出的 <code>reasoning_effort</code> 固定為 <code>low</code>，面板手動產生則用設定值。</p>
+
+<!-- ============================================================ -->
+<h2 id="model">5. ④ 模型呼叫</h2>
+
+<h3>5.1 兩條生成路徑</h3>
+<table>
+<tr><th></th><th>檢查路徑（guarded）</th><th>串流路徑</th></tr>
+<tr><td>誰走</td><td>Apple Intelligence：一律（自訂 prompt 也走這條，但不做檢查）。Lint 本機模型：「道地」校對，以及含漢字且使用內建「保留原語氣」提示的校對。</td><td>本機模型的其他任務與語氣</td></tr>
+<tr><td>輸出</td><td>整段收齊，檢查過後一次顯示</td><td>token 一到就顯示</td></tr>
+<tr><td>為什麼</td><td>Apple 的模型一律檢查；本機模型檢查作者口吻或混寫時的漢字保留情形。輸出檢查的門檻都是用英文 prompt 量測出來的。</td><td>即時回饋；保留語氣以外的改寫本來就預期會有大幅變動</td></tr>
+</table>
+
+<h3>5.2 提供者層</h3>
+<p><code>LLMService.provider(for:)</code> 依 <code>ProviderKind</code> 建立提供者。「自動」在這一層之前就已解析成實際引擎；若還是收到「自動」，會直接報錯。</p>
+<ul>
+<li><code>.localLlama</code> → <code>LlamaServerProvider</code>，帶 Lint 的 <code>serverKey</code> ，逾時 300 秒（模型可能正從閒置狀態重新載入）。</li>
+<li><code>.appleIntelligence</code> → <code>AppleFoundationModelProvider</code>：只用裝置端的 <code>SystemLanguageModel</code>，不用 Private Cloud Compute、不連網。每個請求開新的 session，用完即丟，前一段文字不會留在下一段的對話紀錄裡。改寫使用者文字時使用 <code>contentTransformations</code> 防護設定，因為使用者的文字可能引用任何內容（髒話、事故報告、氣頭上的信）；自訂 prompt 可能要求產生新內容，維持預設防護。答案整段一次回傳。</li>
+</ul>
+
+<h3>5.3 受管本機服務</h3>
+<p><code>llama-server</code> 以 <code>-np 1</code> 啟動。Lint 在使用前確認埠由自己啟動的子行程監聽。停止與重啟只操作該子行程。</p>
+
+<h3>5.4 HTTP 與串流解析</h3>
+<pre><code>POST http://127.0.0.1:8000/v1/chat/completions
+Authorization: Bearer &lt;serverKey&gt;
+{
+  "model": "…", "stream": true, "stream_options": { "include_usage": true },
+  "max_tokens": 4096,               // 檢查路徑：max(256, 估計 token × 4 + 128)
+  "messages": [ { "role": "system", "content": "&lt;system prompt + 記憶 + 語言提示&gt;" },
+                { "role": "user",   "content": "&lt;原文&gt;" } ],
+  "reasoning_effort": "low",        // 有設定時才送
+  "temperature": 0.3                // 只送給 Lint 本機模型
+}</code></pre>
+<p>SSE 的每一行會轉成 <code>.text(token)</code> 或 <code>.usage(TokenUsage)</code>。本機模型另外有兩個防護：</p>
+<ul>
+<li><code>finish_reason</code> 是 <code>length</code>，但 completion token 數少於 <code>max_tokens</code>：代表是 context 被塞滿，而不是答案寫到上限，回報 <code>contextExhausted</code>。</li>
+<li>連線結束時沒收到 <code>finish_reason</code>：伺服器在回答途中結束了，回報 <code>replyInterrupted</code>。</li>
+</ul>
+<p>兩種錯誤下，已經串流出來的半截文字都會被清掉，不會當成建議顯示。</p>
+
+<h3>5.5 長文切塊（Apple Intelligence）</h3>
+<p>Apple 裝置端模型的 context 由執行環境回報（macOS 26.4 以前固定回報 4096）。<code>WritingChunkBudget</code> 從 context 扣掉 prompt 與 128 token 的餘量，剩下的 40% 給原文，因為翻譯成中文的答案可能比原文還長。<code>WritingChunker</code> 依序在段落、行、句子、詞的邊界切開；切法是無損的，所有分隔字元都留在前一塊，接回去就是原文。token 數用偏高的方式估算：每個 CJK 字算 1 個，其他字元每 3 個算 1 個。模型仍回報 context 超出時，該塊對半再切，最多 2 層，且只有 256 token 以上的塊才會再切：更短的塊放不下，代表是答案失控，而不是原文太長。</p>
+
+<!-- ============================================================ -->
+<h2 id="guard">6. ④-b 輸出檢查（GuardedWriter）</h2>
+
+<p>檢查路徑上，每個答案依序經過三步：<strong>tidy → assess → 視結果重試或退回</strong>。整個過程最多送出 2 次請求，模型就算一直失敗也不會陷入迴圈。</p>
+
+<h3>6.1 tidy：去掉模型自己加上的格式</h3>
+<ul>
+<li>原文的行尾沒有空白時，刪掉答案行尾的空白（這是 Markdown 換行的寫法）。</li>
+<li>原文沒有彎引號時，把答案裡的 <code>’ ‘ “ ”</code> 換回直引號；否則每個縮寫（如 I’ve）都會被算成一次改動。</li>
+<li>套回原文原本的前後空白，取代時才不會把上下行接在一起或拆開。</li>
+</ul>
+
+<h3>6.2 assess：依任務政策檢查</h3>
+<table>
+<tr><th>任務／語氣</th><th>保護字面值</th><th>保持語言</th><th>限制改動</th><th>其他</th><th>兩次都失敗時</th></tr>
+<tr><td>校對・保留語氣</td><td>全部</td><td>是</td><td>改動比例 ≤ 0.5（8–400 個 token 時才算）；行結構不變</td><td>—</td><td>保留原文</td></tr>
+<tr><td>校對・道地</td><td>全部</td><td>是</td><td>新詞比例 ≤ 0.5（12 個詞以上才算）；行結構不變</td><td>口吻不變（VoiceCheck）</td><td>只剩口吻差異 → 附提醒顯示；否則保留原文</td></tr>
+<tr><td>校對・正式／輕鬆／簡潔（英文）</td><td>基本組</td><td>是</td><td>—</td><td>—</td><td>保留原文</td></tr>
+<tr><td>校對・native 系列（寫成英文）</td><td>基本組</td><td>否</td><td>—</td><td>必須是英文；不得多出列表；數字可改寫</td><td>取問題較輕的一次，附提醒</td></tr>
+<tr><td>翻譯</td><td>基本組</td><td>否</td><td>—</td><td>數字與日期可本地化</td><td>取問題較輕的一次，附提醒</td></tr>
+<tr><td>自訂 prompt</td><td colspan="5">不檢查：任務由使用者自己定義</td></tr>
+</table>
+<p>「全部」的保護字面值有 URL、email、程式碼片段、路徑、程式識別字（<code>camelCase</code>、<code>snake_case</code>、<code>fetch()</code>、<code>--dry-run</code>）、佔位符（<code>[Name]</code>、<code>{id}</code>、<code>%s</code>）、全大寫縮寫（PR、CI、UTC）、數字（含日期、時間、金額、IP）、其他文字系統的詞。「基本組」是前六種。檢查分兩個方向：原文有、答案卻沒有的算<strong>遺失</strong>；答案有、原文卻沒有的算<strong>捏造</strong>（大小寫修正不算）。實際案例：「the PR」被改成「the press release」；正式語氣的改寫開頭多出「Dear [Name],」。</p>
+<p>其他檢查：答案是空的、出現 <code>&lt;think&gt;</code> 之類的推理標記、照抄 Lint 自己的指示文字、語言被改掉（中英混合文字的漢字比例變動超過 0.3，或原本沒有中文的文字出現中文或全形標點）、多出原文沒有的列表。<code>VoiceCheck</code> 用規則比對口吻：問句是否仍是問句；驚嘆號、emoji、縮寫（I’m）、委婉語（maybe、I think）是否保留；有沒有多出客套話（Dear、kindly、I hope this finds you well）；口語詞（wanna、lol）是否還在；長度是否差太多。</p>
+
+<h3>6.3 重試與退路</h3>
+<p>第一次的答案有問題時，在 system prompt 後面加上 <code>retryInstruction</code>，逐條指出上次哪裡出錯（例如「These must appear in your answer exactly as written: …」「The text asks a question: keep it a question.」），再生成一次。兩次都失敗時，依政策處理：</p>
+<ul>
+<li><strong>校對</strong>（<code>fallsBackToSource</code>）：哪一次的問題只剩口吻差異，就顯示那一次，並附上「語氣可能和原文略有不同」的提醒；否則顯示原文，附上「模型的建議改動過多或漏掉了原文內容，所以保留原文」。對校對來說，「不改」是安全的答案。</li>
+<li><strong>翻譯與 native</strong>：沒有安全的「不改」可退，所以依嚴重度加權（空答案 100、照抄指示 100、推理外洩 50、多出列表 50、語言改變 40、非英文 40、每個捏造的值 30、每個遺失的值 10、改動過多 20、結構改變 20、每處口吻差異 5），取較輕的一次並附提醒。</li>
+</ul>
+<p>長文切塊時，每塊各自檢查；整體結果取最嚴重的那一級：保留原文 &gt; 附提醒 &gt; 重試後通過 &gt; 通過。</p>
+
+<h3>6.4 錯誤處理</h3>
+<table>
+<tr><th>錯誤</th><th>使用者看到</th></tr>
+<tr><td><code>LocalAIError</code>（尚未設定）</td><td>「本機 AI 尚未設定」與「設定本機 AI」按鈕，不會顯示連線錯誤</td></tr>
+<tr><td><code>serverNotRunning</code>／<code>startTimeout</code>／<code>portInUse</code></td><td>說明原因；設定 → 模型 → 詳細資料可看伺服器最後輸出的幾行</td></tr>
+<tr><td><code>LLMError.contextExhausted</code>／<code>replyInterrupted</code></td><td>錯誤訊息；半截輸出清除</td></tr>
+<tr><td><code>AppleIntelligenceError.unavailable</code></td><td>Apple Intelligence 不可用的原因</td></tr>
+<tr><td><code>CancellationError</code></td><td>不顯示：新的請求取代了舊的</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="display">7. ⑤ 結果呈現與使用者動作</h2>
+
+<h3>7.1 只顯示最新請求的答案</h3>
+<p>每個請求都會取一張票號（<code>WritingRequestTickets</code>）。答案回來時，只有票號仍是最新的才會顯示，所以晚到的舊答案不會蓋掉新答案；取消時會讓所有已發出的票號一起失效。</p>
+
+<h3>7.2 泡泡（<code>⌥⌘K</code>）</h3>
+<ul>
+<li>按鍵：<code>⏎</code> 取代、<code>R</code> 重寫、<code>E</code> 就地編輯建議（編輯時 <code>⏎</code> 換行、<code>⌘⏎</code> 取代、<code>Esc</code> 結束編輯）、<code>Esc</code> 或點泡泡外面關閉。編輯中若注音、拼音等輸入法還在組字，按鍵交給輸入法處理，也不允許取代。</li>
+<li>Lint 用 session 層級的 <code>CGEventTap</code> 攔截 <code>⏎</code>、<code>Esc</code>、<code>R</code>，所以即使來源 app 仍在前景，這些快捷鍵也有效。</li>
+<li>Lint 有其他視窗開著（例如設定），或被台前調度藏起來時，泡泡以不啟用 app 的方式顯示，避免把那些視窗一起帶到前面、甚至跳到另一個桌面；關閉泡泡時把前景交還給來源 app。</li>
+</ul>
+
+<h3>7.3 完整面板（<code>⌥⌘L</code>）</h3>
+<p>左邊是原文（可直接編輯），右邊是建議，可切換任務與語氣。開啟即時輸出時，打字停頓 600 ms 就自動重新請求。重新請求期間，上一次的答案會留在畫面上，直到新答案開始到達。</p>
+
+<h3>7.4 附註與參考翻譯</h3>
+<ul>
+<li>輸出檢查改變了結果時（保留原文或附提醒），畫面上會說明原因。</li>
+<li>答案與原文完全相同時，說明「這段文字不需要修改」；若是在保留語氣下，則建議改用「道地」，再按 <code>R</code> 就會直接用道地重寫（<code>UnchangedAdvice</code>）。實測保留語氣遇到主詞重複的句子，每次都原樣傳回。</li>
+<li>建議下方附參考翻譯（預設繁體中文，<code>max_tokens</code> 512）。預取完成後，若用的是本機模型，就先在背景翻好；編輯建議時，停頓 600 ms 後再重新翻譯，而且只用免費的引擎。</li>
+</ul>
+
+<h3>7.5 保存生成結果供回饋使用</h3>
+<p>串流完成後，Lint 另存一份 <code>GeneratedSuggestion</code>（原文、建議、任務、語氣、用到的記憶 ID、引擎），和使用者可以編輯的 <code>resultText</code> 分開保存。之後比對兩者，就能分辨使用者是「原樣採用」還是「改過再採用」。串流到一半或失敗的答案不會存。</p>
+
+<!-- ============================================================ -->
+<h2 id="replace">8. ⑥ 取代</h2>
+
+<p><code>TextCaptureService.replaceLast(with:)</code> 是整條流程中最保守的部分。它要處理的是各種 app 不一致的 AX 實作：原生文字欄位、Chromium 的 <code>&lt;input&gt;</code> 與 contenteditable、Electron app，以及完全不提供文字的欄位。</p>
+
+<h3>8.1 前置步驟</h3>
+<ol class="steps">
+<li>必須有 <code>lastCapture</code>，且來源不是 denylist 中的 app 或密碼欄，否則拒絕。</li>
+<li>泡泡先隱藏並等 40 ms，再把前景交還來源 app：<code>yieldActivation</code> 加 <code>activate</code>，等 150 ms；若仍不在前景，就透過 AppleScript 請 System Events 把該 PID 設為 frontmost（第一次會跳出權限詢問），再等 200 ms。這是讓瀏覽器與 Electron app 的取代穩定成功的關鍵。</li>
+<li>來源 app 必須真的在前景（PID 相同，而且不是 Lint），否則回報「沒有寫入。」</li>
+<li>建立 <code>ReplaceSnapshot</code>：欄位全文（<code>AXValue</code>）、目標元素目前的選取、是否為 rich text（有 AX 子元素，代表是網頁的 contenteditable），以及 rich text 中原文的起點 <code>selectionStart</code>。</li>
+</ol>
+
+<div class="callout warn"><strong>Chromium 的座標陷阱</strong>：contenteditable 的 <code>AXValue</code> 在每個段落與清單項目之後都有換行字元，<code>AXSelectedTextRange</code> 的座標卻不算這些換行。直接用 <code>AXValue</code> 裡的索引，每經過一個段落就會往後偏一格。Lint 先用 <code>AXStringForRange</code> 二分搜尋找出「選取座標系」下的全文，在其中找原文唯一出現的位置；只有在擷取時的範圍讀起來正好等於原文時，才直接用它。</div>
+
+<h3>8.2 決策表（<code>ReplaceDecision.first</code>）</h3>
+<p>決策是純函式，輸入快照、輸出「下一招」，有完整的單元測試。</p>
+<table>
+<tr><th>條件</th><th>第一招</th></tr>
+<tr><td>rich text，且原文位置已核對</td><td><code>replaceSpans</code>：只改有變動的片段</td></tr>
+<tr><td>rich text，位置無法核對，但選取讀起來等於原文</td><td><code>pasteIntoRestoredSelection</code></td></tr>
+<tr><td>rich text，欄位全文等於原文</td><td><code>selectAllAndPaste</code></td></tr>
+<tr><td>純文字，原文在欄位中只出現一次</td><td><code>setFieldValue</code>：寫入替換後的整個 <code>AXValue</code></td></tr>
+<tr><td>純文字，原文出現多次</td><td>選取吻合 → <code>setSelectedText</code>；否則 <code>ambiguous</code></td></tr>
+<tr><td>純文字，欄位全文等於原文（忽略前後空白）</td><td><code>selectAllAndPaste</code></td></tr>
+<tr><td>讀不到欄位，但選取吻合</td><td><code>setSelectedText</code></td></tr>
+<tr><td>其他</td><td><code>notWholeField</code></td></tr>
+</table>
+<p>判斷結果是 <code>notWholeField</code> 或 <code>ambiguous</code> 時，先用 <code>restoreRange</code> 把擷取時的範圍重新選起來（最多 10 次、每次間隔 50 ms，直到選取讀起來等於原文；若始終不符，就把選取還原，什麼都不寫），然後再判斷一次。仍然失敗時，改用目前的焦點元素重試一次。若還是沒有可核對的 AX 目標，就走 <code>replaceAfterCopyCheck</code>：用 <code>⌘C</code> 讀出目前的選取（擷取時是全選的，先 <code>⌘A</code>），內容等於原文才 <code>⌘V</code> 貼上；不相等就收合選取，回報「沒有寫入。」</p>
+
+<h3>8.3 <code>replaceSpans</code>：rich text 只改變動的地方</h3>
+<p>整欄改寫 contenteditable 會把 @mention、連結與格式全部攤平，而且 Chromium 是繞過編輯器直接改寫的，編輯器的內部狀態會因此脫節。所以 rich text 只改真正有變動的片段：</p>
+<ol>
+<li>斷詞：連續空白一段、拉丁等以空格分詞的文字以詞為單位，CJK 字、標點、符號、emoji 各自一個 token。</li>
+<li>用 Swift 的 <code>difference(from:)</code> 找出變動區塊。純插入沒有可選取的原文可以核對，所以把它旁邊一個沒變的 token 一起納入（優先選同一行的空白，因為空白不帶格式）；中間只隔著同一行空白的區塊合併成一個。</li>
+<li>超過 8 段時，視為整句改寫，從第一個變動到最後一個變動合成 1 段，避免一次取代就變成幾十次貼上與幾十個復原步驟。</li>
+<li>由後往前寫，前面片段的位置才不會因為後面的寫入而改變。<strong>寫入任何片段之前，先把每一段都選起來讀回確認等於原文</strong>；只要有一段不符，就整個不動。</li>
+<li>逐段寫入：有新文字就用剪貼簿 <code>⌘V</code> 貼上，新文字為空就按 Delete；每段寫完都讀回確認。剪貼簿只在最後還原一次，因為 Brave 偶爾會忽略緊接在剪貼簿還原後的 <code>⌘V</code>，造成第一段之後全部遺失。</li>
+<li>最後把游標放到修正後文字的結尾。</li>
+</ol>
+<p>Chromium 會把透過 AX 寫入 <code>AXSelectedText</code> 回報為成功，但實際上忽略了，所以 rich text 一律走貼上或刪除鍵。</p>
+
+<h3>8.4 寫入後驗證與降級</h3>
+<ul>
+<li>寫入後讀回 <code>AXValue</code>。Chromium 的 AX 樹更新得比較慢，若讀得到內容卻還沒看到新文字，就等 200 ms 再讀一次。</li>
+<li>讀得到內容時，<strong>必須包含新文字</strong>才算成功；原文消失不算數，否則回報「無法確認已寫入。若不對請還原（⌘Z）。」</li>
+<li>寫入前後都讀不到內容的欄位（部分網頁與 Electron 欄位會隱藏內容），視為成功，理由是寫入只發生在核對過的文字上。rich text 每段寫完讀回都符合時，同樣算成功（Chromium 的 contenteditable 在編輯後可能持續回報舊值）。</li>
+<li>AX 寫入失敗時依序降級：<code>setFieldValue</code> → <code>setSelectedText</code> → <code>pasteIntoRestoredSelection</code> → <code>selectAllAndPaste</code>；貼上類的方法再失敗就回報 <code>unverified</code>。整個流程最多 8 步。</li>
+<li>成功時泡泡關閉，焦點留在來源欄位；失敗時泡泡重新出現並顯示原因，同時發出提示音，使用者可以再試一次或用 <code>⌘Z</code> 復原。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="learn">9. ⑦ 學習與觀察</h2>
+
+<h3>9.1 回饋與記憶</h3>
+<table>
+<tr><th>使用者動作</th><th>回饋類型</th><th>證據權重</th></tr>
+<tr><td>取代，建議一字未改</td><td><code>accepted</code></td><td>0.15</td></tr>
+<tr><td>取代，建議先改過</td><td><code>editedAndAccepted</code></td><td>0.35</td></tr>
+<tr><td>複製</td><td><code>copied</code></td><td>0.05</td></tr>
+<tr><td>同原文、同任務、同語氣重寫</td><td><code>regenerated</code></td><td>0（不學習）</td></tr>
+<tr><td>看過但沒用（觀察模式追蹤到送出）</td><td><code>dismissed</code></td><td>0.15</td></tr>
+</table>
+<ul>
+<li><code>FeedbackCollector</code> 只存文字的 HMAC，金鑰放在鑰匙圈，用途是去重複，不保存使用者寫的內容。同一原文、同一動作、同一最終文字在 24 小時內只算一次。事件最多保留 5000 筆或 180 天。</li>
+<li><code>MemoryExtractor</code> 用決定性的規則比對差異，例如冠詞、介系詞、片語替換，以及「這個字保持原樣」。記憶的指示文字是填入樣板的固定句型，不採用模型輸出，所以記憶本身無法夾帶指令。和某條記憶相反的證據，以 2 倍權重削弱該記憶。</li>
+<li>生命週期：新記憶一記下就能使用（短期）。同一模式再次出現、或提醒後使用者採用了修正，而且使用者從未推翻過它（或使用者親手改寫過它），就算「證明有用」，轉為長期記憶；證據單靠累積達到 1.0 也直接轉長期。距上次出現 7 天內都沒證明的短期記憶會被遺忘。只依賴上下文的替換（例如單複數、時態）要等模式再出現才會開始使用。長期記憶 30 天沒再出現後，證據開始衰減，半衰期依層級為 90、180、365 天，低於 0.5 就遺忘。</li>
+<li>Dreaming 在背景把相近的記憶歸納成通則、封存已淡掉的記憶；使用者正在等建議時，Dreaming 會讓路。</li>
+<li>翻譯成繁體中文以外語言的結果只是給人閱讀用，不從中學習。記憶功能關閉時，什麼都不存，prompt 也完全不變。</li>
+</ul>
+
+<h3>9.2 觀察模式</h3>
+<p>開啟後，建議顯示的那一刻（只限校對、而且是從欄位擷取的文字）起，<code>FieldObserver</code> 每 100 ms 讀一次該欄位，直到文字送出為止。單次讀取超過 500 ms 的 app 不追蹤，避免拖慢 Lint；欄位連續 2 秒讀不到就視為已關閉；閒置 10 分鐘自動結束。文字只留在記憶體，工作階段結束就丟棄。<code>FieldSessionTracker</code> 判斷建議最後是被採用、改過再採用、看過沒用，還是已送出，再交給 <code>recordObservation</code>。Dreaming 會從這些結果整理出每個 app 的調整（<code>AppAdjustment</code>）：「安靜」代表不主動準備建議，「慣用語氣」則當作預設語氣。<code>AppModel</code> 每分鐘重新讀取一次。在安靜的 app 按 <code>⌥⌘K</code>，或手動選了語氣，對應的調整會立即取消。</p>
+
+<!-- ============================================================ -->
+<h2 id="api">10. 裝置端推論</h2>
+<p>Lint 只使用 Apple Intelligence 的裝置端模型，或它啟動並驗證的本機 llama-server。舊的對外模型 API 已移除。</p>
+
+<!-- ============================================================ -->
+<h2 id="security">11. 安全與隱私設計</h2>
+<table>
+<tr><th>面向</th><th>做法</th></tr>
+<tr><td>不該讀的欄位</td><td>密碼管理員（denylist）與密碼欄，在擷取、即時監看、取代與觀察模式中一律跳過</td></tr>
+<tr><td>剪貼簿</td><td>完整備份所有項目與型別，用完立即還原；只接受這次 <code>⌘C</code> 剛複製的文字</td></tr>
+<tr><td>本機模型伺服器</td><td>只聽 127.0.0.1；每個 Lint 行程一把隨機金鑰，從標準輸入傳入；CORS 鎖定；<code>--alias</code> 隱藏模型檔路徑；額外參數無法覆蓋 host、金鑰與 CORS</td></tr>
+<tr><td>連接埠衝突</td><td>Lint 只連線到自己啟動並驗證的子行程。埠被占用時會提示更換，不會停止其他行程。</td></tr>
+<tr><td>Apple Intelligence</td><td>只用裝置端模型，不用 Private Cloud Compute；每個請求一個新 session</td></tr>
+<tr><td>記憶</td><td>只存 HMAC 與樣板句；可整個關閉、逐條刪除或全部重設</td></tr>
+<tr><td>觀察模式</td><td>預設關閉；欄位文字只在記憶體，工作階段結束即丟棄</td></tr>
+<tr><td>診斷日誌</td><td>只記字數、PID、app ID、耗時與結果，從不記文字；兩個 1 MB 檔案輪替，存在 <code>~/Library/Logs/Lint/</code></td></tr>
+<tr><td>網路</td><td>預設設定只為兩件事連網：下載模型（使用者同意後，並比對固定的 SHA-256），以及向 GitHub 檢查更新</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="constants">12. 常數一覽</h2>
+<table>
+<tr><th>常數</th><th>值</th><th>出處</th></tr>
+<tr><td>即時監看輪詢</td><td>100 ms</td><td><code>SelectionMonitor</code></td></tr>
+<tr><td>選取穩定／打字停頓</td><td>180 ms／500 ms</td><td><code>SelectionMonitor</code></td></tr>
+<tr><td>chip 清除寬限</td><td>450 ms</td><td><code>SelectionMonitor</code></td></tr>
+<tr><td>最短文字</td><td>8 字</td><td><code>LiveCheckPolicy.minimumCharacters</code></td></tr>
+<tr><td>游標段落上限</td><td>1000 UTF-16</td><td><code>peekAXFocusedSnippet</code></td></tr>
+<tr><td>全選擷取上限</td><td>4000 字</td><td><code>readViaSelectAll</code></td></tr>
+<tr><td><code>⌘C</code> 等待剪貼簿</td><td>12 × 25 ms</td><td><code>copySelection</code></td></tr>
+<tr><td>暖機門檻</td><td>閒置 &gt; 60 s</td><td><code>warmUpIfIdle</code></td></tr>
+<tr><td>記憶查詢逾時</td><td>150 ms</td><td><code>MemoryCoordinator.personalize</code></td></tr>
+<tr><td>記憶上限</td><td>5 條（習慣 2 條）、600 字</td><td><code>MemoryPolicy</code></td></tr>
+<tr><td>本機請求逾時</td><td>300 s</td><td><code>LlamaServerProvider.localRequestTimeout</code></td></tr>
+<tr><td>伺服器啟動等候</td><td>600 s</td><td><code>LocalLlamaServerManager</code></td></tr>
+<tr><td>模型閒置釋放（預設）</td><td>300 s</td><td><code>IdleSleepOption.default</code></td></tr>
+<tr><td>context／KV 快取／prompt 快取</td><td>8192／q8_0／128 MiB</td><td><code>ModelRuntimeProfile</code>、<code>LlamaServerLaunchPlan</code></td></tr>
+<tr><td>檢查路徑回答上限</td><td>max(256, 估計 token × 4 + 128)</td><td><code>WritingPipeline.responseTokenLimit</code></td></tr>
+<tr><td>改動比例／新詞比例</td><td>0.5／0.5</td><td><code>WritingOutputGuard</code></td></tr>
+<tr><td>生成請求上限</td><td>2 次</td><td><code>GuardedWriter.maximumAttempts</code></td></tr>
+<tr><td>切塊深度</td><td>2 層，256 token 以上</td><td><code>WritingPipeline</code></td></tr>
+<tr><td>面板即時輸出停頓</td><td>600 ms</td><td><code>LivePanelOutput.pause</code></td></tr>
+<tr><td>取代步數上限</td><td>8</td><td><code>replaceLast</code></td></tr>
+<tr><td>選取重設</td><td>10 × 50 ms</td><td><code>restoreRange</code>／<code>select</code></td></tr>
+<tr><td>寫入後再讀</td><td>200 ms</td><td><code>readBack</code></td></tr>
+<tr><td>rich text 片段上限</td><td>8</td><td><code>ReplaceSpans.maxSpans</code></td></tr>
+<tr><td>觀察模式讀取／過慢／閒置</td><td>100 ms／500 ms／10 分鐘</td><td><code>FieldObserver</code>、<code>FieldSessionTracker</code></td></tr>
+<tr><td>短期記憶期限／長期門檻／遺忘門檻</td><td>7 天／證據 1.0／0.5</td><td><code>MemoryPolicy</code></td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="index">13. 原始碼索引</h2>
+<table>
+<tr><th>流程</th><th>檔案</th></tr>
+<tr><td>熱鍵、進入點</td><td><code>Sources/Lint/Hotkey/HotkeyCenter.swift</code>、<code>Sources/Lint/AppModel.swift</code></td></tr>
+<tr><td>即時監看</td><td><code>Sources/Lint/Capture/SelectionMonitor.swift</code>、<code>TextLanguage.swift</code>、<code>Sources/LintCore/Capture/LiveCheckPolicy.swift</code></td></tr>
+<tr><td>擷取與取代</td><td><code>Sources/Lint/Capture/TextCaptureService.swift</code></td></tr>
+<tr><td>取代決策</td><td><code>Sources/LintCore/Capture/ReplaceDecision.swift</code>、<code>ReplaceSpans.swift</code></td></tr>
+<tr><td>介面與請求組裝</td><td><code>Sources/Lint/UI/FloatingPanelController.swift</code>、<code>FloatingPanelViewModel.swift</code></td></tr>
+<tr><td>引擎路由</td><td><code>Sources/LintCore/Writing/WritingEngine.swift</code></td></tr>
+<tr><td>語氣與語言判斷</td><td><code>Sources/LintCore/Writing/ToneResolution.swift</code>、<code>WritingTone.swift</code>、<code>WritingOutputGuard.swift</code>（<code>TextScript</code>）</td></tr>
+<tr><td>Prompt</td><td><code>Sources/LintCore/Writing/WritingPromptComposer.swift</code>、<code>EnglishWritingPrompts.swift</code></td></tr>
+<tr><td>輸出檢查與切塊</td><td><code>Sources/LintCore/Writing/WritingOutputGuard.swift</code>、<code>VoiceCheck.swift</code>、<code>WritingPipeline.swift</code>、<code>WritingChunker.swift</code></td></tr>
+<tr><td>模型提供者</td><td><code>Sources/LintCore/LLM/</code>、<code>Sources/LintCore/AppleIntelligence/AppleFoundationModelProvider.swift</code></td></tr>
+<tr><td>本機伺服器</td><td><code>Sources/Lint/LocalServer/LocalLlamaServerManager.swift</code>、<code>Sources/LintCore/LocalAI/</code></td></tr>
+<tr><td>記憶與觀察</td><td><code>Sources/LintCore/Memory/</code>、<code>Sources/LintCore/Observation/</code>、<code>Sources/Lint/Capture/FieldObserver.swift</code></td></tr>
+</table>
+
+<p class="meta" style="margin-top:40px">本文內容全部取自上述原始碼與其中的註解；文中的實測數字也出自原始碼註解，不是另外量測的結果。</p>
+
+</main>
+<script>
+(function () {
+  var body = document.getElementById('flow');
+  var svg = body.querySelector('svg');
+  if (!svg) return;
+  var natural = 2560;
+  var buttons = document.querySelectorAll('[data-zoom]');
+  function apply(mode) {
+    svg.style.width = mode === 'fit' ? '100%' : (natural * parseFloat(mode)) + 'px';
+    buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.zoom === mode)); });
+  }
+  buttons.forEach(function (b) { b.addEventListener('click', function () { apply(b.dataset.zoom); }); });
+  apply('fit');
+})();
+</script>
+</body>
+</html>

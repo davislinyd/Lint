@@ -110,10 +110,7 @@ struct LocalAISetupView: View {
         case .checking:
             ProgressView("檢查中…")
         case .runtimeMissing, .runtimeInvalid:
-            problemCard(
-                coordinator.runtime.userMessage ?? "",
-                hint: "你也可以在設定裡改用其他模型來源，例如 OpenAI 相容端點。"
-            )
+            problemCard(coordinator.runtime.userMessage ?? "")
         case .modelMissing, .modelInvalid:
             if showingConsent {
                 consentCard
@@ -128,26 +125,23 @@ struct LocalAISetupView: View {
                 Text("正在啟動本機 AI（第一次載入模型需要一點時間）…")
                     .foregroundStyle(.secondary)
             }
+        case .serverStopping:
+            Text("停止中…").foregroundStyle(.secondary)
         case .serverStopped:
             Text("本機 AI 已準備好，但目前沒有執行。")
                 .foregroundStyle(.secondary)
         case .failed(let message):
-            problemCard(message, hint: nil)
+            problemCard(message)
         case .serverReady:
             readyCard
         }
     }
 
-    private func problemCard(_ message: String, hint: LocalizedStringKey?) -> some View {
+    private func problemCard(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
-            if let hint {
-                Text(hint)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -300,7 +294,7 @@ struct LocalAISetupView: View {
                     // No download is needed for Apple Intelligence: offered whenever this Mac can use it.
                     if app.appleIntelligence.currentStatus().isAvailable {
                         Button("改用 Apple Intelligence") {
-                            app.settings.selectProvider(.appleIntelligence)
+                            app.selectProvider(.appleIntelligence)
                             onClose()
                         }
                     }
@@ -318,6 +312,10 @@ struct LocalAISetupView: View {
                     app.openSettings(skippingOnboarding: true)
                 }
                 .keyboardShortcut(.defaultAction)
+            case .serverStopping:
+                Button("稍後") { later() }
+                Spacer()
+                Text("停止中…").foregroundStyle(.secondary)
             case .serverStopped:
                 Button("稍後") { later() }
                 Spacer()

@@ -1,70 +1,46 @@
 import Foundation
 
 public struct LLMRuntimeConfig: Sendable {
-    public var kind: ProviderKind
-    public var baseURL: URL
-    public var model: String
-    public var apiKey: String
+    public let kind: ProviderKind
+    public let model: String
+    public let localPort: Int?
 
-    public init(kind: ProviderKind, baseURL: URL, model: String, apiKey: String) {
+    public init(kind: ProviderKind, model: String, localPort: Int? = nil) {
         self.kind = kind
-        self.baseURL = baseURL
         self.model = model
-        self.apiKey = apiKey
+        self.localPort = localPort
     }
 }
 
-/// Lint's own way into its local model: the key its llama-server was started with, and the gate
-/// that puts Lint's requests ahead of other apps'. Only the `.localLlama` provider gets them.
 public struct LocalModelAccess: Sendable {
-    public var key: LocalAPIKey
-    public var gate: ModelPriorityGate?
+    let key: LocalServerKey
+    let authorize: @Sendable (Int) async throws -> Void
 
-    public init(key: LocalAPIKey, gate: ModelPriorityGate?) {
+    public init(key: LocalServerKey, authorize: @escaping @Sendable (Int) async throws -> Void) {
         self.key = key
-        self.gate = gate
+        self.authorize = authorize
     }
 }
 
 public struct LLMService: Sendable {
-    public let localModel: LocalModelAccess?
+    private let localModel: LocalModelAccess?
 
     public init(localModel: LocalModelAccess? = nil) {
         self.localModel = localModel
     }
 
     public func provider(for config: LLMRuntimeConfig) throws -> any LLMProvider {
-        if config.kind.requiresAPIKey && config.apiKey.isEmpty {
-            throw LLMError.emptyAPIKey
-        }
         switch config.kind {
         case .automatic:
-            // A choice to be resolved (`WritingEngineRouter`), not something to send a request to.
             throw LLMError.unresolvedProvider
         case .appleIntelligence:
             return AppleFoundationModelProvider()
-        case .openai, .openaiCompatible:
-            return OpenAICompatibleProvider(
-                id: config.kind,
-                baseURL: config.baseURL,
-                apiKey: config.apiKey
-            )
         case .localLlama:
-            return OpenAICompatibleProvider(
-                id: config.kind,
-                baseURL: config.baseURL,
-                apiKey: localModel?.key.value ?? config.apiKey,
-                gate: localModel?.gate
-            )
-        case .anthropic:
-            return AnthropicProvider(baseURL: config.baseURL, apiKey: config.apiKey)
-        case .gemini:
-            return GeminiProvider(baseURL: config.baseURL, apiKey: config.apiKey)
-        case .chatgptAccount:
-            if config.apiKey.isEmpty {
-                throw LLMError.notLoggedInToChatGPT
+            guard let port = config.localPort, (1...65535).contains(port) else { throw LLMError.invalidURL }
+            guard let localModel else { throw LocalAIError.serverNotRunning(port: port) }
+            return LlamaServerProvider(port: port, apiKey: localModel.key.value, session: LocalServerHTTP.session) {
+                try await localModel.authorize(port)
             }
-            return ChatGPTAccountProvider(accessToken: config.apiKey, model: config.model)
         }
     }
 

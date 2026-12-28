@@ -10,7 +10,7 @@ final class SSEParserTests: XCTestCase {
         XCTAssertNil(SSEParser.payload(fromLine: ""))
     }
 
-    func testOpenAIContentIgnoresReasoning() {
+    func testLlamaContentIgnoresReasoning() {
         let reasoning = """
         {"choices":[{"delta":{"reasoning_content":"The user query is"},"finish_reason":null,"index":0}],"object":"chat.completion.chunk"}
         """
@@ -20,33 +20,17 @@ final class SSEParserTests: XCTestCase {
         let content = """
         {"choices":[{"delta":{"content":"pong"},"finish_reason":null,"index":0}]}
         """
-        XCTAssertNil(OpenAIStreamDelta.content(fromPayload: reasoning))
-        XCTAssertNil(OpenAIStreamDelta.content(fromPayload: role))
-        XCTAssertEqual(OpenAIStreamDelta.content(fromPayload: content), "pong")
-        XCTAssertNil(OpenAIStreamDelta.content(fromPayload: "[DONE]"))
+        XCTAssertNil(LlamaStreamDelta.decode(reasoning, using: JSONDecoder())?.text)
+        XCTAssertNil(LlamaStreamDelta.decode(role, using: JSONDecoder())?.text)
+        XCTAssertEqual(LlamaStreamDelta.decode(content, using: JSONDecoder())?.text, "pong")
+        XCTAssertNil(LlamaStreamDelta.decode("[DONE]", using: JSONDecoder())?.text)
     }
 
-    func testAnthropicTextDelta() {
-        let payload = """
-        {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}
-        """
-        XCTAssertEqual(AnthropicStreamDelta.content(fromPayload: payload), "Hello")
-        XCTAssertNil(AnthropicStreamDelta.content(fromPayload: #"{"type":"message_start"}"#))
-    }
-
-    func testGeminiTextDelta() {
-        let payload = """
-        {"candidates":[{"content":{"parts":[{"text":"嗨"}]}}]}
-        """
-        XCTAssertEqual(GeminiStreamDelta.content(fromPayload: payload), "嗨")
-    }
-
-    func testOpenAIUsageChunk() {
+    func testLlamaUsageChunk() {
         let payload = """
         {"choices":[{"delta":{},"finish_reason":"stop","index":0}],"usage":{"completion_tokens":137,"completion_tokens_details":{"reasoning_tokens":132},"prompt_tokens":2156,"prompt_tokens_details":{"cached_tokens":2048},"total_tokens":2293}}
         """
-        let event = OpenAIStreamDelta.event(fromPayload: payload)
-        guard case .usage(let usage) = event else {
+        guard let usage = LlamaStreamDelta.decode(payload, using: JSONDecoder())?.usage else {
             return XCTFail("expected usage event")
         }
         XCTAssertEqual(usage.promptTokens, 2156)

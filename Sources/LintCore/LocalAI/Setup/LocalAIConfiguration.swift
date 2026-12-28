@@ -19,16 +19,17 @@ public enum LocalAIError: Error, Equatable, LocalizedError, Sendable {
     case modelInvalid(String)
     /// Nothing listens on the port and auto-start is off.
     case serverNotRunning(port: Int)
+    case serverStopping
     case launchFailed(String)
     case startTimeout(seconds: Int)
-    /// Another llama-server holds the port and wants a key Lint does not have.
+    /// The port is already held by a process Lint cannot use.
     case portInUse(port: Int)
 
     /// Setup (rather than a retry) is what fixes it: the panel offers a "Set Up Local AI" button.
     public var needsSetup: Bool {
         switch self {
         case .notSetUp, .runtimeUnavailable, .modelInvalid: true
-        case .serverNotRunning, .launchFailed, .startTimeout, .portInUse: false
+        case .serverNotRunning, .serverStopping, .launchFailed, .startTimeout, .portInUse: false
         }
     }
 
@@ -41,13 +42,15 @@ public enum LocalAIError: Error, Equatable, LocalizedError, Sendable {
         case .modelInvalid:
             return String(localized: "本機 AI 模型不完整或已損毀，請重新下載。")
         case .serverNotRunning(let port):
-            return String(localized: "本機 llama-server 未在埠 \(port) 運行。可在設定開啟「自動啟動」，或先在終端機手動啟動。")
+            return String(localized: "Lint 的本機模型服務未在埠 \(String(port)) 執行。請在模型設定按「啟動」，或開啟「自動啟動」。")
+        case .serverStopping:
+            return String(localized: "本機 AI 仍在停止中，請稍後重試。")
         case .launchFailed(let message):
             return message
         case .startTimeout(let seconds):
             return String(localized: "等待 llama-server 就緒逾時（\(seconds)s）。首次載入模型會較久，它仍在載入，請稍後再試。")
         case .portInUse(let port):
-            return String(localized: "埠 \(String(port)) 上有另一個需要金鑰的 llama-server。請在設定按「停止」後再啟動，或改用別的埠。")
+            return String(localized: "埠 \(String(port)) 已由其他服務使用。請在模型設定改用其他埠後再啟動。")
         }
     }
 }

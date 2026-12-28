@@ -45,6 +45,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsStore {
     private enum Keys {
+        static let retiredSourceNotice = "app.lint.retiredSourceNotice"
         static let provider = "app.lint.providerKind"
         static let appLanguage = "app.lint.appLanguage"
         static let translationLanguage = "app.lint.translationLanguage"
@@ -58,7 +59,6 @@ final class SettingsStore {
         static let autoSuggestOnSelection = "app.lint.autoSuggestOnSelection"
         static let liveWatchWhileTyping = "app.lint.liveWatchWhileTyping"
         static let showReadyChipNearField = "app.lint.showReadyChipNearField"
-        static let fastMode = "app.lint.fastMode"
         static let livePanelOutput = "app.lint.livePanelOutput"
         /// On-disk key. The name stays so a switch that is already on stays on.
         static let memoryEnabled = "app.lint.learning.enabled"
@@ -76,37 +76,33 @@ final class SettingsStore {
         static let localAISetupDeferred = "app.lint.localAI.setupDeferred"
         /// Legacy: the `-hf` spec now lives in `model(.localLlama)`; only read by the migration.
         static let localServerHFModel = "app.lint.localServer.hfModel"
-        static let migratedLocalLlama = "app.lint.migratedLocalLlama"
         static let localServerPort = "app.lint.localServer.port"
         static let localServerExtraArgs = "app.lint.localServer.extraArgs"
         static let localServerIdleSleep = "app.lint.localServer.idleSleepSeconds"
-        static let localAPIEnabled = "app.lint.localAPI.enabled"
-        static let localAPIPort = "app.lint.localAPI.port"
-        static let localAPIAllowedOrigins = "app.lint.localAPI.allowedOrigins"
-        static let localAPIAllowBrowserExtensions = "app.lint.localAPI.allowBrowserExtensions"
         static let updateMode = "app.lint.update.mode"
         static let updateFrequency = "app.lint.update.frequency"
         static let migratedManagedTuning = "app.lint.localServer.migratedManagedTuning"
         static let migratedUninstalledDefault = "app.lint.localServer.migratedUninstalledDefault"
         static let systemPromptOverrides = "app.lint.systemPromptOverrides"
-        static func url(_ kind: ProviderKind) -> String { "app.lint.url.\(kind.rawValue)" }
         static func model(_ kind: ProviderKind) -> String { "app.lint.model.\(kind.rawValue)" }
     }
 
     private let defaults: UserDefaults
-    let keychain: KeychainStore
 
     var providerKind: ProviderKind {
         didSet { defaults.set(providerKind.rawValue, forKey: Keys.provider) }
     }
-    var baseURLString: String {
-        didSet { defaults.set(baseURLString, forKey: Keys.url(providerKind)) }
+    var localHFModel: String {
+        didSet { defaults.set(localHFModel, forKey: Keys.model(.localLlama)) }
     }
-    var model: String {
-        didSet { defaults.set(model, forKey: Keys.model(providerKind)) }
+    var showRetiredSourceNotice: Bool {
+        didSet { defaults.set(showRetiredSourceNotice, forKey: Keys.retiredSourceNotice) }
     }
     var customPrompt: String {
-        didSet { defaults.set(customPrompt, forKey: Keys.customPrompt) }
+        didSet {
+            defaults.set(customPrompt, forKey: Keys.customPrompt)
+            if customPrompt != oldValue { promptsChanged() }
+        }
     }
     var appLanguage: AppLanguage {
         didSet {
@@ -130,11 +126,9 @@ final class SettingsStore {
     var mixedTextHandling: MixedTextHandling {
         didSet { defaults.set(mixedTextHandling.rawValue, forKey: Keys.mixedTextHandling) }
     }
-    /// Full system prompt overrides, one per mode and tone (`WritingPromptComposer.overrideKey`).
-    /// Empty / missing → built-in default.
-    var systemPromptOverrides: [String: String] {
-        didSet { defaults.set(systemPromptOverrides, forKey: Keys.systemPromptOverrides) }
-    }
+    private let sourcePrompts: SourcePromptOverrides
+    private(set) var promptRevision: UInt64 = 0
+    var onPromptsChanged: (() -> Void)?
     var lastMode: WritingMode {
         didSet { defaults.set(lastMode.rawValue, forKey: Keys.lastMode) }
     }
@@ -164,10 +158,6 @@ final class SettingsStore {
     var showReadyChipNearField: Bool {
         didSet { defaults.set(showReadyChipNearField, forKey: Keys.showReadyChipNearField) }
     }
-    var fastMode: Bool {
-        didSet { defaults.set(fastMode, forKey: Keys.fastMode) }
-    }
-    /// The ⌥⌘L panel answers while its text is typed (`LivePanelOutput`).
     var livePanelOutput: Bool {
         didSet { defaults.set(livePanelOutput, forKey: Keys.livePanelOutput) }
     }
@@ -216,34 +206,6 @@ final class SettingsStore {
     var localServerIdleSleep: IdleSleepOption {
         didSet { defaults.set(localServerIdleSleep.seconds, forKey: Keys.localServerIdleSleep) }
     }
-    /// Other apps may use the local model through Lint's API port. Off by default.
-    var localAPIEnabled: Bool {
-        didSet {
-            defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled)
-            onLocalAPIChanged?()
-        }
-    }
-    var localAPIPort: Int {
-        didSet {
-            defaults.set(localAPIPort, forKey: Keys.localAPIPort)
-            onLocalAPIChanged?()
-        }
-    }
-    /// Web pages that may use the API port from a browser (`AllowedOrigin` text).
-    var localAPIAllowedOrigins: [String] {
-        didSet {
-            defaults.set(localAPIAllowedOrigins, forKey: Keys.localAPIAllowedOrigins)
-            onLocalAPIChanged?()
-        }
-    }
-    /// Browser extensions may use the API port (with a key). Off by default.
-    var localAPIAllowBrowserExtensions: Bool {
-        didSet {
-            defaults.set(localAPIAllowBrowserExtensions, forKey: Keys.localAPIAllowBrowserExtensions)
-            onLocalAPIChanged?()
-        }
-    }
-    /// What to do when GitHub has a newer release, and how often to look.
     var updateMode: UpdateMode {
         didSet {
             defaults.set(updateMode.rawValue, forKey: Keys.updateMode)
@@ -260,24 +222,24 @@ final class SettingsStore {
     var onUpdatePreferenceChanged: (() -> Void)?
     /// Start or stop background Accessibility polling when a watch toggle changes.
     var onCaptureWatchChanged: (() -> Void)?
-    /// Start, change or stop the API port.
-    var onLocalAPIChanged: (() -> Void)?
 
     static let defaultLocalHFModel = ModelCatalog.recommended.huggingFaceSpec
-    var apiKeyDraft: String = ""
-    var hasStoredKey: Bool = false
 
-    init(keychain: KeychainStore, defaults: UserDefaults = .standard) {
-        self.keychain = keychain
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         // First, before any other migration writes a setting: afterwards every install looks old.
         if !defaults.bool(forKey: Keys.migratedWritingEngine) {
             Self.migrateToWritingEngine(defaults)
             defaults.set(true, forKey: Keys.migratedWritingEngine)
         }
-        if !defaults.bool(forKey: Keys.migratedLocalLlama) {
-            Self.migrateToLocalLlama(defaults)
-            defaults.set(true, forKey: Keys.migratedLocalLlama)
+        if let replacement = WritingEngineMigration.replacingRetiredProvider(defaults.string(forKey: Keys.provider)) {
+            defaults.set(true, forKey: Keys.retiredSourceNotice)
+            defaults.set(replacement.rawValue, forKey: Keys.provider)
+        }
+        showRetiredSourceNotice = defaults.bool(forKey: Keys.retiredSourceNotice)
+        if defaults.string(forKey: Keys.model(.localLlama)) == nil,
+           let legacySpec = defaults.string(forKey: Keys.localServerHFModel) {
+            defaults.set(legacySpec, forKey: Keys.model(.localLlama))
         }
         if !defaults.bool(forKey: Keys.migratedBundledRuntime) {
             Self.migrateToBundledRuntime(defaults)
@@ -310,11 +272,7 @@ final class SettingsStore {
             }
             defaults.set(true, forKey: Keys.migratedMenuTones)
         }
-        var kind = ProviderKind(rawValue: defaults.string(forKey: Keys.provider) ?? "") ?? .localLlama
-        if !kind.isEnabled {
-            kind = .localLlama
-        }
-        providerKind = kind
+        providerKind = ProviderKind(rawValue: defaults.string(forKey: Keys.provider) ?? "") ?? .localLlama
         let language = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .system
         appLanguage = language
         launchAppLanguage = language
@@ -323,8 +281,9 @@ final class SettingsStore {
         // Writing all of it in English is what the native speaker tone did with mixed text.
         mixedTextHandling = MixedTextHandling(rawValue: defaults.string(forKey: Keys.mixedTextHandling) ?? "") ?? .toEnglish
         customPrompt = defaults.string(forKey: Keys.customPrompt) ?? ""
-        systemPromptOverrides =
-            defaults.dictionary(forKey: Keys.systemPromptOverrides) as? [String: String] ?? [:]
+        sourcePrompts = SourcePromptOverrides(
+            defaults: defaults, legacy: defaults.dictionary(forKey: Keys.systemPromptOverrides) as? [String: String] ?? [:]
+        )
         lastMode = LegacyWritingMode.resolve(defaults.string(forKey: Keys.lastMode) ?? "")?.mode ?? .proofread
         tones = WritingToneMemory(
             // Never picked: the task's default. A tone the user picked, preserve included, stays.
@@ -349,11 +308,6 @@ final class SettingsStore {
             showReadyChipNearField = false
         } else {
             showReadyChipNearField = defaults.bool(forKey: Keys.showReadyChipNearField)
-        }
-        if defaults.object(forKey: Keys.fastMode) == nil {
-            fastMode = true
-        } else {
-            fastMode = defaults.bool(forKey: Keys.fastMode)
         }
         livePanelOutput = defaults.object(forKey: Keys.livePanelOutput) == nil
             ? true
@@ -381,18 +335,9 @@ final class SettingsStore {
             defaults.object(forKey: Keys.localServerIdleSleep) == nil
                 ? nil : defaults.integer(forKey: Keys.localServerIdleSleep)
         )
-        localAPIEnabled = defaults.bool(forKey: Keys.localAPIEnabled)
-        localAPIPort = defaults.object(forKey: Keys.localAPIPort) == nil ? 8001 : defaults.integer(forKey: Keys.localAPIPort)
-        localAPIAllowedOrigins = defaults.stringArray(forKey: Keys.localAPIAllowedOrigins) ?? AllowedOrigin.defaults
-        localAPIAllowBrowserExtensions = defaults.bool(forKey: Keys.localAPIAllowBrowserExtensions)
         updateMode = UpdateMode(rawValue: defaults.string(forKey: Keys.updateMode) ?? "") ?? .manual
         updateFrequency = UpdateCheckFrequency(rawValue: defaults.string(forKey: Keys.updateFrequency) ?? "") ?? .weekly
-        baseURLString = defaults.string(forKey: Keys.url(kind)) ?? kind.defaultBaseURL.absoluteString
-        model = defaults.string(forKey: Keys.model(kind)) ?? kind.defaultModel
-        if kind == .chatgptAccount, model == "auto" || model.isEmpty {
-            model = ProviderKind.chatgptAccount.defaultModel
-        }
-        hasStoredKey = false
+        localHFModel = defaults.string(forKey: Keys.model(.localLlama)) ?? Self.defaultLocalHFModel
     }
 
     /// Apple Intelligence and Automatic arrived with this version. Whoever already had a setting keeps
@@ -404,25 +349,6 @@ final class SettingsStore {
         ) {
             defaults.set(kind.rawValue, forKey: Keys.provider)
         }
-    }
-
-    /// Before `.localLlama` existed, "local" meant OpenAI-compatible pointing at our own llama-server port.
-    private static func migrateToLocalLlama(_ defaults: UserDefaults) {
-        let legacy = ProviderKind.openaiCompatible
-        guard (defaults.string(forKey: Keys.provider) ?? legacy.rawValue) == legacy.rawValue else { return }
-        let port = defaults.object(forKey: Keys.localServerPort) == nil
-            ? 8000 : defaults.integer(forKey: Keys.localServerPort)
-        let urlString = defaults.string(forKey: Keys.url(legacy)) ?? legacy.defaultBaseURL.absoluteString
-        guard let url = URL(string: urlString),
-              let host = url.host?.lowercased(),
-              host == "127.0.0.1" || host == "localhost",
-              (url.port ?? 80) == port
-        else { return }
-        defaults.set(ProviderKind.localLlama.rawValue, forKey: Keys.provider)
-        defaults.set(
-            defaults.string(forKey: Keys.localServerHFModel) ?? defaultLocalHFModel,
-            forKey: Keys.model(.localLlama)
-        )
     }
 
     /// Older versions stored the `llama-server` path they found (usually a Homebrew one). The
@@ -491,38 +417,6 @@ final class SettingsStore {
         }
     }
 
-    func selectProvider(_ kind: ProviderKind) {
-        guard kind.isEnabled else { return }
-        providerKind = kind
-        baseURLString = defaults.string(forKey: Keys.url(kind)) ?? kind.defaultBaseURL.absoluteString
-        model = defaults.string(forKey: Keys.model(kind)) ?? kind.defaultModel
-        if kind == .chatgptAccount, model == "auto" || model.isEmpty {
-            model = ProviderKind.chatgptAccount.defaultModel
-        }
-        apiKeyDraft = ""
-        refreshKeyStatus()
-    }
-
-    func refreshKeyStatus() {
-        let account = providerKind.keychainAccount
-        let store = keychain
-        Task.detached {
-            let present = ((try? store.get(account: account))?.isEmpty == false)
-            await MainActor.run {
-                self.hasStoredKey = present
-            }
-        }
-    }
-
-    func saveAPIKeyIfNeeded() throws {
-        let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        try keychain.set(trimmed, account: providerKind.keychainAccount)
-        apiKeyDraft = ""
-        hasStoredKey = true
-    }
-
-
     func tone(for mode: WritingMode) -> WritingTone {
         tones.tone(for: mode)
     }
@@ -531,55 +425,36 @@ final class SettingsStore {
         tones.set(tone, for: mode)
     }
 
-    func defaultSystemPrompt(
-        for mode: WritingMode, tone: WritingTone, profile: WritingPromptProfile = .standard
-    ) -> String {
-        WritingPromptComposer.compose(
-            mode: mode, tone: tone, customPrompt: customPrompt, profile: profile,
+    func resolvedPrompt(for mode: WritingMode, tone: WritingTone, provider: ProviderKind) -> ResolvedWritingPrompt {
+        // Register an Observation dependency: the store itself persists independently of SwiftUI.
+        _ = promptRevision
+        return sourcePrompts.resolve(
+            provider: provider, mode: mode, tone: tone, customPrompt: customPrompt,
             translationLanguage: translationLanguage
         )
     }
 
-    /// The prompts the chosen engine gets (see `WritingPromptProfile.for(provider:)`): what the
-    /// prompt settings show and compare an edit against.
-    var promptProfile: WritingPromptProfile {
-        WritingPromptProfile.for(provider: providerKind)
+    func isSystemPromptOverridden(for mode: WritingMode, tone: WritingTone, provider: ProviderKind) -> Bool {
+        resolvedPrompt(for: mode, tone: tone, provider: provider).isOverride
     }
 
-    /// The user's own override wins whatever the engine: it is their wording of the task.
-    func effectiveSystemPrompt(
-        for mode: WritingMode, tone: WritingTone, profile: WritingPromptProfile = .standard
-    ) -> String {
-        if let override = systemPromptOverrides[WritingPromptComposer.overrideKey(mode: mode, tone: tone)] {
-            let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return override }
+    func setSystemPromptOverride(_ text: String, for mode: WritingMode, tone: WritingTone, provider: ProviderKind) {
+        let builtIn = WritingPromptComposer.compose(
+            mode: mode, tone: tone, customPrompt: customPrompt, profile: .for(provider: provider),
+            translationLanguage: translationLanguage
+        )
+        if sourcePrompts.set(text == builtIn ? nil : text, provider: provider, mode: mode, tone: tone) {
+            promptsChanged()
         }
-        return defaultSystemPrompt(for: mode, tone: tone, profile: profile)
     }
 
-    func isSystemPromptOverridden(for mode: WritingMode, tone: WritingTone) -> Bool {
-        guard let override = systemPromptOverrides[WritingPromptComposer.overrideKey(mode: mode, tone: tone)]
-        else { return false }
-        return !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    func resetSystemPromptOverride(for mode: WritingMode, tone: WritingTone, provider: ProviderKind) {
+        if sourcePrompts.set(nil, provider: provider, mode: mode, tone: tone) { promptsChanged() }
     }
 
-    func setSystemPromptOverride(_ text: String, for mode: WritingMode, tone: WritingTone) {
-        var copy = systemPromptOverrides
-        let key = WritingPromptComposer.overrideKey(mode: mode, tone: tone)
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let builtIn = defaultSystemPrompt(for: mode, tone: tone, profile: promptProfile)
-        if trimmed.isEmpty || text == builtIn {
-            copy.removeValue(forKey: key)
-        } else {
-            copy[key] = text
-        }
-        systemPromptOverrides = copy
-    }
-
-    func resetSystemPromptOverride(for mode: WritingMode, tone: WritingTone) {
-        var copy = systemPromptOverrides
-        copy.removeValue(forKey: WritingPromptComposer.overrideKey(mode: mode, tone: tone))
-        systemPromptOverrides = copy
+    private func promptsChanged() {
+        promptRevision &+= 1
+        onPromptsChanged?()
     }
 
     var memoryConfig: MemoryConfig {
@@ -599,7 +474,7 @@ final class SettingsStore {
             customBinaryPath: localServerBinaryPath,
             modelSource: localModelSource,
             managedModel: ModelCatalog.descriptor(id: localManagedModelID) ?? ModelCatalog.recommended,
-            huggingFaceSpec: defaults.string(forKey: Keys.model(.localLlama)) ?? Self.defaultLocalHFModel,
+            huggingFaceSpec: localHFModel,
             port: localServerPort,
             idleSleepSeconds: localServerIdleSleep.seconds,
             extraArguments: localServerExtraArgs,
@@ -607,47 +482,16 @@ final class SettingsStore {
         )
     }
 
-    /// The configuration for the provider a request was routed to (see `WritingEngineRouter`).
     func runtimeConfig(for kind: ProviderKind) throws -> LLMRuntimeConfig {
         switch kind {
         case .appleIntelligence:
-            // No endpoint, no key, no model name to choose: the system model on this Mac.
-            return LLMRuntimeConfig(kind: kind, baseURL: kind.defaultBaseURL, model: kind.defaultModel, apiKey: "")
-        case providerKind:
-            return try runtimeConfig()
+            return LLMRuntimeConfig(kind: kind, model: kind.defaultModel)
         case .localLlama:
-            // Automatic, with Apple Intelligence unavailable: Lint's own local AI as it is set up.
-            let model = defaults.string(forKey: Keys.model(.localLlama)) ?? ProviderKind.localLlama.defaultModel
-            return LLMRuntimeConfig(
-                kind: .localLlama, baseURL: URL(string: "http://127.0.0.1:\(localServerPort)/v1")!,
-                model: model, apiKey: ""
-            )
-        default:
+            guard (1...65535).contains(localServerPort) else { throw LLMError.invalidURL }
+            let model = localModelSource == .managed ? localManagedModelID : localAIConfiguration.effectiveHuggingFaceSpec
+            return LLMRuntimeConfig(kind: kind, model: model, localPort: localServerPort)
+        case .automatic:
             throw LLMError.unresolvedProvider
         }
-    }
-
-    func runtimeConfig() throws -> LLMRuntimeConfig {
-        try saveAPIKeyIfNeeded()
-        let urlString = providerKind == .localLlama
-            ? "http://127.0.0.1:\(localServerPort)/v1"
-            : baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: urlString),
-              url.scheme != nil
-        else {
-            throw LLMError.invalidURL
-        }
-        // Lint's own llama-server takes the key `LLMService` holds for it, never a stored one.
-        let key = providerKind == .localLlama ? "" : (try keychain.get(account: providerKind.keychainAccount)) ?? ""
-        if providerKind.requiresAPIKey && key.isEmpty {
-            throw LLMError.emptyAPIKey
-        }
-        let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return LLMRuntimeConfig(
-            kind: providerKind,
-            baseURL: url,
-            model: modelName.isEmpty ? providerKind.defaultModel : modelName,
-            apiKey: key
-        )
     }
 }

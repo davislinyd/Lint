@@ -19,8 +19,7 @@ let package = Package(
             ],
             path: "Sources/LintCore",
             linkerSettings: [
-                .linkedFramework("Security"),
-                .linkedFramework("JavaScriptCore")
+                .linkedFramework("Security")
             ]
         ),
         .executableTarget(
@@ -29,10 +28,7 @@ let package = Package(
                 "LintCore",
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts")
             ],
-            path: "Sources/Lint",
-            linkerSettings: [
-                .linkedFramework("WebKit")
-            ]
+            path: "Sources/Lint"
         ),
         .testTarget(
             name: "LintCoreTests",
@@ -40,6 +36,11 @@ let package = Package(
             path: "Tests/LintCoreTests",
             // Read from the repository by path (`WritingEvalFixtures.load()`), not bundled.
             exclude: ["Eval/WritingEvalFixtures.json"]
+        ),
+        .testTarget(
+            name: "LintAppTests",
+            dependencies: ["Lint", "LintCore"],
+            path: "Tests/LintAppTests"
         )
     ]
 )

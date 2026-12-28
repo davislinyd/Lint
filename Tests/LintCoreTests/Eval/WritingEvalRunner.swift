@@ -25,6 +25,7 @@ struct WritingEvalResult: Codable {
     var expectUnchanged: Bool?
     var promptTokens: Int?
     var completionTokens: Int?
+    var firstTokenSeconds: Double?
 }
 
 /// Where a run's answers came from, so that runs are only compared when that makes sense: Apple
@@ -41,6 +42,7 @@ struct WritingEvalEnvironment: Codable {
     var guarded: Bool
     var temperature: Double?
     var hardware: String
+    var runtimeVersion: String?
 }
 
 struct WritingEvalRun: Codable {
@@ -48,6 +50,8 @@ struct WritingEvalRun: Codable {
     var startedAt: Date
     var environment: WritingEvalEnvironment
     var results: [WritingEvalResult]
+    var wallSeconds: Double?
+    var awakeSeconds: Double?
 
     static var directory: URL {
         TestSupport.repoRoot.appendingPathComponent(".build/eval", isDirectory: true)
@@ -81,7 +85,7 @@ struct WritingEvalRun: Codable {
 ///         swift test --filter WritingEvalRunTests
 ///     # or through Lint's API port (Settings → Model → Other Apps), which needs its key; Lint's own
 ///     # llama-server on :8000 only takes the key Lint started it with
-///     LINT_EVAL=1 LINT_EVAL_ENGINE=llama LINT_EVAL_LABEL=gemma LINT_EVAL_URL=http://127.0.0.1:8001/v1 \
+///     LINT_EVAL=1 LINT_EVAL_ENGINE=llama LINT_EVAL_LABEL=gemma LINT_EVAL_URL=http://127.0.0.1:8099/v1 \
 ///         LINT_EVAL_API_KEY=<key> swift test --filter WritingEvalRunTests
 ///     # A GEC model: llama-completion from the pinned runtime and a T5 GGUF (proofread/preserve cases only)
 ///     LINT_EVAL=1 LINT_EVAL_ENGINE=gec LINT_EVAL_LABEL=gec-t5 LINT_EVAL_GEC_BIN=<dir>/llama-completion \
@@ -92,7 +96,7 @@ struct WritingEvalRun: Codable {
 /// The app's paths are reproduced exactly: Apple gets the English prompts, `WritingPipeline`'s
 /// check and single retry, one fresh session per request and greedy sampling; llama gets the English
 /// prompts with the language line, temperature 0.3 and no guard, except for the tasks the app guards
-/// (`WritingGuardPolicy.guardsLocalModel`, the idiomatic tone). `LINT_EVAL_GUARD=0|1` overrides the
+/// (`WritingGuardPolicy.guardsLocalModel`, idiomatic and mixed-text proofreading). `LINT_EVAL_GUARD=0|1` overrides the
 /// guard, `LINT_EVAL_TEMPERATURE` the temperature, `LINT_EVAL_PROFILE=standard` the prompts.
 /// `LINT_EVAL_TONE=<WritingTone raw value>` runs every case in that tone instead of its own (with
 /// `LINT_EVAL_ONLY`, to compare tones on the same texts); the checks stay the fixture's.
@@ -114,6 +118,8 @@ final class WritingEvalRunTests: XCTestCase {
     func testRunEveryFixtureThroughOneEngine() async throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["LINT_EVAL"] == "1", "set LINT_EVAL=1 (see the class comment)")
+        let runStartedAt = Date()
+        let runStartedUptime = ProcessInfo.processInfo.systemUptime
         let engine = environment["LINT_EVAL_ENGINE"] ?? "apple"
         let label = environment["LINT_EVAL_LABEL"] ?? engine
         let onDevice = engine == "apple"
@@ -131,6 +137,8 @@ final class WritingEvalRunTests: XCTestCase {
 
         var provider: (any LLMProvider)?
         var corrector: GrammarCorrector?
+        var processProvider: ProcessModelProvider?
+        defer { processProvider?.close() }
         let model: String
         if gec {
             let executable = try XCTUnwrap(environment["LINT_EVAL_GEC_BIN"], "set LINT_EVAL_GEC_BIN to a llama-completion")
@@ -139,6 +147,16 @@ final class WritingEvalRunTests: XCTestCase {
                 executable: URL(fileURLWithPath: executable), model: URL(fileURLWithPath: gguf)
             ))
             model = URL(fileURLWithPath: gguf).lastPathComponent
+        } else if engine == "mlx" {
+            let adapter = try ProcessModelProvider(
+                executable: try XCTUnwrap(environment["LINT_EVAL_PROCESS_BIN"]),
+                modelDirectory: try XCTUnwrap(environment["LINT_EVAL_MODEL_DIR"]),
+                kind: environment["LINT_EVAL_MODEL_KIND"] ?? "llm"
+            )
+            processProvider = adapter
+            try await adapter.waitUntilReady()
+            provider = adapter
+            model = environment["LINT_EVAL_MODEL"] ?? "mlx"
         } else if onDevice {
             let status = SystemAppleIntelligence().currentStatus()
             try XCTSkipUnless(status.isAvailable, "Apple Intelligence is not available: \(status)")
@@ -146,13 +164,11 @@ final class WritingEvalRunTests: XCTestCase {
             model = ProviderKind.appleIntelligence.defaultModel
         } else {
             let endpoint = environment["LINT_EVAL_URL"] ?? "http://127.0.0.1:8000/v1"
-            let session = URLSessionConfiguration.ephemeral
-            session.timeoutIntervalForRequest = 300
-            session.timeoutIntervalForResource = 600
-            provider = OpenAICompatibleProvider(
-                id: .localLlama, baseURL: try XCTUnwrap(URL(string: endpoint)), apiKey: environment["LINT_EVAL_API_KEY"] ?? "",
-                session: URLSession(configuration: session)
-            )
+            let url = try XCTUnwrap(URL(string: endpoint))
+            XCTAssertEqual(url.scheme, "http")
+            XCTAssertEqual(url.host, "127.0.0.1")
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw LLMError.invalidURL }
+            provider = LlamaServerProvider(port: try XCTUnwrap(url.port), apiKey: environment["LINT_EVAL_API_KEY"] ?? "")
             model = environment["LINT_EVAL_MODEL"] ?? ProviderKind.localLlama.defaultModel
         }
         let metadata = AppleModelMetadata.current()
@@ -169,8 +185,10 @@ final class WritingEvalRunTests: XCTestCase {
             if gec, mode != .proofread || tone != .preserve { continue }
             // As the app: Lint's own model is guarded for the tasks that ask for it.
             let caseGuarded = guarded || (explicitGuard == nil && profile == .english(.localModel)
-                && WritingGuardPolicy.guardsLocalModel(mode: mode, tone: tone))
+                && WritingGuardPolicy.guardsLocalModel(mode: mode, tone: tone, source: testCase.input))
             var usage: TokenUsage?
+            var firstTokenSeconds: Double?
+            let started = Date()
             func generate(_ systemPrompt: String, _ text: String) async throws -> String {
                 let request = ChatRequest(
                     model: model, systemPrompt: systemPrompt, userText: text,
@@ -184,7 +202,11 @@ final class WritingEvalRunTests: XCTestCase {
                 var output = ""
                 for try await event in provider.stream(request) {
                     switch event {
-                    case .text(let token): output += token
+                    case .text(let token):
+                        if firstTokenSeconds == nil, !token.isEmpty {
+                            firstTokenSeconds = Date().timeIntervalSince(started)
+                        }
+                        output += token
                     case .usage(let value): usage = value
                     }
                 }
@@ -198,7 +220,6 @@ final class WritingEvalRunTests: XCTestCase {
                 ))
                 systemPrompt = PromptComposer.compose(base: systemPrompt, memories: habits, english: reminders == "en").systemPrompt
             }
-            let started = Date()
             var output = ""
             var first: String?
             var outcome = "unguarded"
@@ -247,7 +268,8 @@ final class WritingEvalRunTests: XCTestCase {
                 firstOutput: first, outcome: outcome, requests: requests,
                 changeRatio: EditRatio.between(testCase.input, output),
                 expectUnchanged: testCase.expectUnchanged,
-                promptTokens: usage?.promptTokens, completionTokens: usage?.completionTokens
+                promptTokens: usage?.promptTokens, completionTokens: usage?.completionTokens,
+                firstTokenSeconds: firstTokenSeconds
             ))
             print("[eval] \(testCase.id) \(String(format: "%.2f", Date().timeIntervalSince(started)))s \(outcome) \(failures.map(\.check))")
         }
@@ -257,16 +279,19 @@ final class WritingEvalRunTests: XCTestCase {
         ]
             .compactMap { $0 }.joined(separator: "+")
         let run = WritingEvalRun(
-            label: label, startedAt: Date(),
+            label: label, startedAt: runStartedAt,
             environment: WritingEvalEnvironment(
                 engine: engine, model: model, osVersion: metadata.osVersion, appVersion: Self.appVersion,
                 promptProfile: gec ? "gec: prefix" : profile.isEnglish ? "english (\(onDevice ? "apple" : "local"))" : "standard",
                 promptVersion: promptVersion.isEmpty ? nil : promptVersion,
                 appleVariant: onDevice ? metadata.variant : nil,
                 contextSize: onDevice ? metadata.contextSize : nil,
-                guarded: guarded, temperature: onDevice ? nil : gec ? 0 : temperature, hardware: Self.hardware
+                guarded: guarded, temperature: onDevice ? nil : gec ? 0 : temperature, hardware: Self.hardware,
+                runtimeVersion: environment["LINT_EVAL_RUNTIME_VERSION"]
             ),
-            results: results
+            results: results,
+            wallSeconds: Date().timeIntervalSince(runStartedAt),
+            awakeSeconds: ProcessInfo.processInfo.systemUptime - runStartedUptime
         )
         try FileManager.default.createDirectory(at: WritingEvalRun.directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()

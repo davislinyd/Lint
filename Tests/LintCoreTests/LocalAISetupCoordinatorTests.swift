@@ -10,23 +10,29 @@ final class FakeServer: LocalServerControlling {
     var sleeping: Bool?
     var startError: Error?
     var onStart: (() -> Void)?
-    var isUnprotected = false
-    /// Answers to give before falling back to `healthy`, one per probe.
-    var probeQueue: [LocalServerProbe] = []
+    var probePause: (() async -> Void)?
+    var startPause: (() async -> Void)?
+    var delaysStop = false
+    private(set) var startGeneration: UInt64 = 0
     private(set) var startedPlans: [LlamaServerLaunchPlan] = []
     private(set) var stopCalls = 0
 
-    func probe(port: Int) async -> LocalServerProbe {
-        if !probeQueue.isEmpty { return probeQueue.removeFirst() }
-        return healthy ? .ready : .unreachable
+    func isReadyForInference(port: Int) async -> Bool {
+        let answer = healthy
+        await probePause?()
+        return answer
     }
 
     func isSleeping(port: Int) async -> Bool? { sleeping }
 
-    func start(plan: LlamaServerLaunchPlan, port: Int) async throws -> Bool {
+    func start(plan: LlamaServerLaunchPlan, port: Int, generation: UInt64) async throws -> Bool {
+        guard generation == startGeneration else { throw CancellationError() }
         if healthy { return false }
+        status = .starting
         onStart?()
         startedPlans.append(plan)
+        await startPause?()
+        guard generation == startGeneration else { throw CancellationError() }
         if let startError {
             status = .failed(startError.localizedDescription)
             logTail = "llama_model_load: error loading model"
@@ -39,23 +45,143 @@ final class FakeServer: LocalServerControlling {
 
     @discardableResult
     func stop(port: Int) -> String {
+        startGeneration &+= 1
         stopCalls += 1
         healthy = false
         status = .stopped
         return "stopped"
     }
 
-    func stopIfStartedByUs() { _ = stop(port: 0) }
+    func stopIfStartedByUs() {
+        startGeneration &+= 1
+        if case .running(_, managedByLint: true) = status { stopOwned() }
+        else if status == .starting { stopOwned() }
+    }
+
+    private func stopOwned() {
+        _ = stop(port: 0)
+        if delaysStop { status = .stopping }
+    }
+
+    func waitForManagedStop(timeout: Duration) async throws -> Bool { status != .stopping }
 
     func refreshStatus(port: Int) async {
         if healthy {
             if case .running = status {} else { status = .running(pid: nil, managedByLint: false) }
-        } else if case .starting = status {
+        } else if status == .starting || status == .stopping {
         } else if case .failed = status {
         } else {
             status = .stopped
         }
     }
+}
+
+extension LocalAISetupCoordinatorTests {
+    func testNonLocalDemandBlocksAllServerStartEntryPoints() async throws {
+        let env = try makeEnv(modelSource: .custom)
+        env.coordinator.setManagedServerNeeded(false)
+        for action in [env.coordinator.ensureServerRunning, env.coordinator.startServer, env.coordinator.restartServer] {
+            do { try await action(); XCTFail("non-local sources must not launch") }
+            catch is CancellationError {} catch { XCTFail("unexpected \(error)") }
+        }
+        XCTAssertTrue(env.server.startedPlans.isEmpty)
+    }
+
+    func testNonLocalDemandStopsOwnedRunningAndLoadingProcessesOnlyOnce() async throws {
+        for status in [LocalServerStatus.running(pid: 1234, managedByLint: true), .starting] {
+            let env = try makeEnv(modelSource: .custom)
+            env.server.status = status
+            env.coordinator.setManagedServerNeeded(false)
+            env.coordinator.setManagedServerNeeded(false)
+            XCTAssertEqual(env.server.stopCalls, 1)
+            XCTAssertEqual(env.coordinator.serverStatus, .stopped)
+        }
+    }
+
+    func testNonLocalDemandNeverStopsAForeignServer() throws {
+        let env = try makeEnv(modelSource: .custom)
+        env.server.status = .running(pid: nil, managedByLint: false)
+        env.server.healthy = true
+        env.coordinator.setManagedServerNeeded(false)
+        XCTAssertEqual(env.server.stopCalls, 0)
+        XCTAssertTrue(env.server.healthy)
+    }
+
+    func testAnApprovedDownloadFinishesButCannotStartAfterSourceSwitch() async throws {
+        let env = try makeEnv()
+        await env.coordinator.refresh()
+        env.coordinator.installModel()
+        env.coordinator.setManagedServerNeeded(false)
+        try await waitUntil("the approved download") { env.coordinator.downloadState == .installed }
+        XCTAssertTrue(env.coordinator.modelReady)
+        XCTAssertTrue(env.server.startedPlans.isEmpty)
+        env.coordinator.setManagedServerNeeded(true)
+        XCTAssertTrue(env.server.startedPlans.isEmpty, "returning to local is lazy")
+        try await env.coordinator.ensureServerRunning()
+        XCTAssertEqual(env.server.startedPlans.count, 1)
+    }
+
+    func testOldHealthResultCannotLaunchAfterSwitchingAwayAndBack() async throws {
+        let env = try makeEnv(modelSource: .custom)
+        let gate = LocalServerDemandGate()
+        env.server.probePause = { await gate.pause() }
+        let old = Task { try await env.coordinator.ensureServerRunning() }
+        try await waitUntil("the suspended health check") { gate.waiting }
+        env.coordinator.setManagedServerNeeded(false)
+        env.coordinator.setManagedServerNeeded(true)
+        gate.resume()
+        do { try await old.value; XCTFail("stale start") } catch is CancellationError {} catch { throw error }
+        XCTAssertTrue(env.server.startedPlans.isEmpty)
+        env.server.probePause = nil
+        try await env.coordinator.ensureServerRunning()
+        XCTAssertEqual(env.server.startedPlans.count, 1)
+    }
+
+    func testLoadingServerStopsAndItsLateReadyCallbackCannotResurrectIt() async throws {
+        let env = try makeEnv(modelSource: .custom)
+        let gate = LocalServerDemandGate()
+        env.server.startPause = { await gate.pause() }
+        let old = Task { try await env.coordinator.ensureServerRunning() }
+        try await waitUntil("the loading process") { gate.waiting }
+        env.coordinator.setManagedServerNeeded(false)
+        gate.resume()
+        do { try await old.value; XCTFail("stale ready callback") } catch is CancellationError {} catch { throw error }
+        XCTAssertEqual(env.server.stopCalls, 1)
+        XCTAssertEqual(env.coordinator.serverStatus, .stopped)
+        XCTAssertFalse(env.server.healthy)
+    }
+
+    func testStopTimeoutKeepsStoppingAndBlocksAReplacementProcess() async throws {
+        let env = try makeEnv(modelSource: .custom)
+        try await env.coordinator.ensureServerRunning()
+        env.server.delaysStop = true
+        env.coordinator.setManagedServerNeeded(false)
+        XCTAssertEqual(env.coordinator.serverStatus, .stopping)
+        env.coordinator.setManagedServerNeeded(true)
+        do { try await env.coordinator.ensureServerRunning(); XCTFail("old process is still alive") }
+        catch let error as LocalAIError { XCTAssertEqual(error, .serverStopping) }
+        XCTAssertEqual(env.server.startedPlans.count, 1)
+        env.server.status = .stopped // the original process finally exits
+        try await env.coordinator.ensureServerRunning()
+        XCTAssertEqual(env.server.startedPlans.count, 2)
+    }
+
+    func testReturningToLocalStillHonorsAutoStartOff() async throws {
+        let env = try makeEnv(modelSource: .custom, autoStart: false)
+        env.coordinator.setManagedServerNeeded(false)
+        env.coordinator.setManagedServerNeeded(true)
+        do { try await env.coordinator.ensureServerRunning(); XCTFail("auto-start is off") }
+        catch let error as LocalAIError { XCTAssertEqual(error, .serverNotRunning(port: 8000)) }
+        XCTAssertTrue(env.server.startedPlans.isEmpty)
+    }
+}
+
+@MainActor
+private final class LocalServerDemandGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    var waiting: Bool { continuation != nil }
+    func pause() async { await withCheckedContinuation { continuation = $0 } }
+    func resume() { continuation?.resume(); continuation = nil }
 }
 
 final class FakeResolver: LlamaRuntimeResolving, @unchecked Sendable {
@@ -296,6 +422,8 @@ final class LocalAISetupCoordinatorTests: XCTestCase {
             XCTAssertFalse(error.needsSetup)
         }
         try await env.coordinator.startServer() // an explicit start still works
+        try await env.coordinator.ensureServerRunning()
+        XCTAssertEqual(env.server.startedPlans.count, 1)
         XCTAssertEqual(env.coordinator.state, .serverReady)
     }
 
@@ -375,41 +503,19 @@ final class LocalAISetupCoordinatorTests: XCTestCase {
         XCTAssertEqual(env.coordinator.state, .serverStopped)
     }
 
-    func testRestartWaitsUntilNothingAnswersOnThePort() async throws {
+    func testRestartDoesNotLaunchWhileTheOwnedProcessIsStopping() async throws {
         let env = try makeEnv()
         env.coordinator.installModel()
         try await waitUntil("the server") { env.coordinator.state == .serverReady }
         let starts = env.server.startedPlans.count
-        // Still holding the port while it quits: a 401 is not a free port.
-        env.server.probeQueue = [.rejectedKey, .rejectedKey, .unexpected(503), .unreachable]
-        try await env.coordinator.restartServer()
-        XCTAssertTrue(env.server.probeQueue.isEmpty, "every answer was waited out: \(env.server.probeQueue)")
-        XCTAssertEqual(env.server.startedPlans.count, starts + 1)
-    }
-
-    func testAServerThatTakesNoKeyIsShownAsUnprotected() async throws {
-        let env = try makeEnv()
-        await env.coordinator.refresh()
-        XCTAssertFalse(env.coordinator.serverIsUnprotected)
-        env.server.healthy = true
-        env.server.isUnprotected = true
-        await env.coordinator.refresh()
-        XCTAssertTrue(env.coordinator.serverIsUnprotected)
-    }
-
-    func testAServerWithoutAKeyFoundByARequestIsShownAsUnprotected() async throws {
-        let env = try makeEnv()
-        env.coordinator.installModel()
-        try await waitUntil("the model") { env.coordinator.modelReady }
-        await env.coordinator.stopServer()
-        // Started in Terminal without --api-key: it answers Lint's key too, so no launch happens.
-        env.server.healthy = true
-        env.server.isUnprotected = true
-        try await env.coordinator.ensureServerRunning()
-        XCTAssertTrue(env.coordinator.serverIsUnprotected)
-        env.server.isUnprotected = false
-        await env.coordinator.refreshServerActivity()
-        XCTAssertFalse(env.coordinator.serverIsUnprotected)
+        env.server.delaysStop = true
+        do {
+            try await env.coordinator.restartServer()
+            XCTFail("the previous child must exit before restarting")
+        } catch let error as LocalAIError {
+            XCTAssertEqual(error, .serverStopping)
+        }
+        XCTAssertEqual(env.server.startedPlans.count, starts)
     }
 
     func testAPortHeldByAnotherKeyedServerSaysSo() async throws {
@@ -631,6 +737,20 @@ final class LocalModelActivityTests: XCTestCase {
         server.healthy = false
         server.status = .stopped
         await coordinator.refreshServerActivity()
+        XCTAssertEqual(coordinator.activity, .notLoaded)
+        XCTAssertEqual(coordinator.modelSleep, .unknown)
+    }
+
+    func testBackgroundInferenceWakesAnIdleModelAndStopCancelsTheCheck() async {
+        let server = runningServer()
+        let coordinator = coordinator(server)
+        server.sleeping = true
+        await coordinator.refreshServerActivity()
+        XCTAssertEqual(coordinator.activity, .idle)
+        coordinator.inferenceStarted()
+        XCTAssertEqual(coordinator.activity, .loading)
+        coordinator.serverStatusChanged(.stopped)
+        coordinator.inferenceStarted()
         XCTAssertEqual(coordinator.activity, .notLoaded)
         XCTAssertEqual(coordinator.modelSleep, .unknown)
     }

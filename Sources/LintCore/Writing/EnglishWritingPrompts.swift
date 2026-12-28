@@ -2,14 +2,28 @@ import Foundation
 
 /// How a system prompt is worded for the model that will read it.
 public enum WritingPromptProfile: Equatable, Sendable {
-    /// The original prompts, written in Chinese for Gemma. Kept for OpenAI-compatible endpoints and
-    /// cloud providers, which were never measured with the English ones.
+    /// The original Chinese prompts for Gemma, retained for comparison.
     case standard
+    /// General-purpose editing candidate; promoted only after a comparative evaluation.
+    case generalEditor
     /// Short English prompts: an English teacher's correction for proofreading, a modifier for the
     /// tones, Taiwan Chinese for translation. Worded for the model that reads them.
     case english(EnglishPromptReader)
 
     public var isEnglish: Bool { self != .standard }
+
+    public var needsLanguageHint: Bool {
+        if case .english = self { return true }
+        return false
+    }
+
+    public var version: String {
+        switch self {
+        case .standard: "standard"
+        case .generalEditor: "general-editor-1"
+        case .english: WritingPromptComposer.englishPromptVersion
+        }
+    }
 
     /// The prompts a provider's model gets. Measured on Lint's English fixtures: with these prompts
     /// Gemma 4 E4B changed 2 of 17 correct texts where its Chinese prompts changed 6–8, and still
@@ -20,7 +34,6 @@ public enum WritingPromptProfile: Equatable, Sendable {
         switch provider {
         case .automatic, .appleIntelligence: .english(.appleOnDevice)
         case .localLlama: .english(.localModel)
-        default: .standard
         }
     }
 }
@@ -37,13 +50,13 @@ public enum EnglishPromptReader: Equatable, Sendable {
 extension WritingPromptComposer {
     /// Recorded with every evaluation run; bump it whenever an English prompt changes, so that
     /// results before and after the change are not compared as if they were the same.
-    public static let englishPromptVersion = "english-18"
+    public static let englishPromptVersion = "english-19"
 
     /// `prompt` with one line naming the language of `text`, for proofreading only: a small model
     /// drifts into another language unless told which one the text is in. Not for the native tone,
     /// whose answer is English whatever language the text is in.
     public static func withLanguageLine(_ prompt: String, for text: String, mode: WritingMode, tone: WritingTone) -> String {
-        mode == .proofread && !tone.isNative ? prompt + "\n" + WritingOutputGuard.languageInstruction(for: text) : prompt
+        mode == .proofread && !tone.isNative ? prompt + "\n" + WritingOutputGuard.languageInstruction(for: text, tone: tone) : prompt
     }
 }
 

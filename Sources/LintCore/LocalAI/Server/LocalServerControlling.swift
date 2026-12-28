@@ -3,6 +3,7 @@ import Foundation
 public enum LocalServerStatus: Equatable, Sendable {
     case stopped
     case starting
+    case stopping
     case running(pid: Int32?, managedByLint: Bool)
     case failed(String)
 }
@@ -12,11 +13,12 @@ extension LocalServerStatus {
     /// until the next start (looking again must not wipe it, or the setup screen would say "not running"
     /// with no explanation), unless the process turns out to be alive, which means it is still loading.
     public func refreshed(healthy: Bool, managedProcessRunning: Bool, pid: Int32?, managedByLint: Bool) -> LocalServerStatus {
+        if self == .stopping { return managedProcessRunning ? .stopping : .stopped }
         if healthy { return .running(pid: pid, managedByLint: managedByLint) }
         if managedProcessRunning { return .starting }
         switch self {
         case .starting, .failed: return self
-        case .stopped, .running: return .stopped
+        case .stopped, .running, .stopping: return .stopped
         }
     }
 }
@@ -30,35 +32,6 @@ public enum LocalServerProbe: Equatable, Sendable {
     case rejectedKey
     /// Anything else, such as 503 while a model loads (b11046 says so before it looks at the key).
     case unexpected(Int)
-}
-
-/// What to do about a llama-server on Lint's port that this Lint did not start.
-public enum ForeignServerDecision: Equatable, Sendable {
-    /// Use it. `unprotected`: it answers without a key, so anyone on this Mac can use it directly.
-    case attach(unprotected: Bool)
-    /// It is a Lint llama-server whose Lint is gone: stop it and start one with this process's key.
-    case replace
-    /// Someone else's server, protected by a key Lint does not have: leave it alone and say so.
-    case refuse
-}
-
-public enum ForeignServerPolicy {
-    /// - Parameters:
-    ///   - withLintsKey: the answer to Lint's key.
-    ///   - withoutKey: the answer to no key; only needed when Lint's key was accepted.
-    ///   - isLintsOrphan: the listener runs Lint's runtime binary and its parent is gone (pid 1).
-    /// - Returns: nil when there is nothing to decide yet (nothing listens, or it is still loading).
-    public static func decide(
-        withLintsKey: LocalServerProbe, withoutKey: LocalServerProbe?, isLintsOrphan: Bool
-    ) -> ForeignServerDecision? {
-        switch withLintsKey {
-        case .unreachable, .unexpected: return nil
-        case .rejectedKey: return isLintsOrphan ? .replace : .refuse
-        case .ready:
-            if isLintsOrphan { return .replace }
-            return .attach(unprotected: withoutKey == .ready)
-        }
-    }
 }
 
 /// Whether a running server holds its model, from `is_sleeping` in `/props` (`--sleep-idle-seconds`).
@@ -89,6 +62,7 @@ public enum LocalModelActivity: Equatable, Sendable {
     /// The server is up but released the model's memory; the next request loads it again.
     case idle
     case restarting
+    case stopping
     case failed(String)
     /// A model download in progress, from looking at the disk to installing the verified files.
     case downloading(ModelDownloadState)
@@ -105,6 +79,7 @@ public enum LocalModelActivity: Equatable, Sendable {
             if case .failed(let error) = download { return .failed(error.localizedDescription) }
             return .notLoaded
         case .starting: return .loading
+        case .stopping: return .stopping
         case .failed(let reason): return .failed(reason)
         case .running:
             switch sleep {
@@ -124,29 +99,22 @@ public protocol LocalServerControlling: AnyObject {
     /// The last lines llama-server printed when it failed (bounded), for diagnostics only.
     var logTail: String { get }
 
-    /// What `/v1/models` answers on loopback to Lint's key. A server that released its model while
-    /// idle still answers, and is still ready: sleeping is not a failure, and the next suggestion
-    /// loads the model again by itself.
-    func probe(port: Int) async -> LocalServerProbe
-    /// `is_sleeping` from `/props`, or nil when it did not answer or does not say. Like `probe`,
-    /// asking must not wake the model or reset its idle timer.
+    /// Whether an authenticated child is available. The client still verifies the listener
+    /// immediately before each request, including after waking from idle.
+    func isReadyForInference(port: Int) async -> Bool
+    /// Read the sleep state without waking the model or resetting the idle timer.
     func isSleeping(port: Int) async -> Bool?
-    /// The server Lint uses answers without a key (one started by someone else, without `--api-key`).
-    var isUnprotected: Bool { get }
+    /// A stop invalidates starts whose arguments were prepared before it.
+    var startGeneration: UInt64 { get }
     /// Launches `plan` and waits until it is healthy, unless something already is on `port`.
     /// - Returns: `true` if a new process was launched.
     @discardableResult
-    func start(plan: LlamaServerLaunchPlan, port: Int) async throws -> Bool
-    /// Stops Lint's own process and anything else listening on `port`; returns a message for the UI.
+    func start(plan: LlamaServerLaunchPlan, port: Int, generation: UInt64) async throws -> Bool
+    /// Stops only the process Lint started and returns a message for the UI.
     @discardableResult
     func stop(port: Int) -> String
     func stopIfStartedByUs()
+    /// Waits only for an owned process already asked to stop. A timeout must retain ownership.
+    func waitForManagedStop(timeout: Duration) async throws -> Bool
     func refreshStatus(port: Int) async
-}
-
-extension LocalServerControlling {
-    /// A server that takes Lint's key answers.
-    public func isHealthy(port: Int) async -> Bool {
-        await probe(port: port) == .ready
-    }
 }

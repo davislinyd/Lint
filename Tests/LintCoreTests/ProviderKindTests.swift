@@ -2,19 +2,19 @@ import XCTest
 @testable import LintCore
 
 final class ProviderKindTests: XCTestCase {
-    func testLocalLlamaNeedsNoAPIKey() throws {
-        XCTAssertFalse(ProviderKind.localLlama.requiresAPIKey)
-        let config = LLMRuntimeConfig(
-            kind: .localLlama,
-            baseURL: URL(string: "http://127.0.0.1:8000/v1")!,
-            model: ProviderKind.localLlama.defaultModel,
-            apiKey: ""
-        )
-        XCTAssertEqual(try LLMService().provider(for: config).id, .localLlama)
+    func testOnlyOnDeviceChoicesAreSelectable() {
+        XCTAssertEqual(ProviderKind.allCases, [.automatic, .appleIntelligence, .localLlama])
     }
 
-    func testChatGPTWebRequestsStayOff() {
-        XCTAssertFalse(ProviderKind.chatgptAccount.isEnabled)
-        XCTAssertFalse(ChatGPTWebAccess.requestsAllowed)
+    func testLegacySourcesMigrateToAutomaticOnce() {
+        for raw in ["openai", "openaiCompatible", "anthropic", "gemini", "chatgptAccount"] {
+            let replacement = WritingEngineMigration.replacingRetiredProvider(raw)
+            XCTAssertEqual(replacement, .automatic, raw)
+            XCTAssertNil(WritingEngineMigration.replacingRetiredProvider(replacement?.rawValue))
+        }
+        for kind in ProviderKind.allCases {
+            XCTAssertNil(WritingEngineMigration.replacingRetiredProvider(kind.rawValue))
+        }
+        XCTAssertNil(WritingEngineMigration.replacingRetiredProvider(nil))
     }
 }

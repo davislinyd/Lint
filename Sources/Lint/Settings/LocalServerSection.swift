@@ -24,7 +24,6 @@ struct LocalServerSection: View {
             modelSection
             serverSection
             memorySection
-            LocalAPISection(app: app)
             advancedSection
             maintenanceSection
         }
@@ -278,7 +277,7 @@ struct LocalServerSection: View {
         if busyLabel != nil { return .yellow }
         switch coordinator.serverStatus {
         case .stopped: return .secondary
-        case .starting: return .yellow
+        case .starting, .stopping: return .yellow
         case .running: return .green
         case .failed: return .red
         }
@@ -324,14 +323,9 @@ struct LocalServerSection: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if coordinator.serverIsUnprotected {
-                Label("這個 llama-server 不是 Lint 啟動的，也不需要金鑰：這台 Mac 上的任何程式和網頁都能直接使用它，Lint 也無法優先。按「停止」再「啟動」，改用 Lint 自己的服務。", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
             SettingsToggle(
                 title: "自動啟動本機模型服務",
-                detail: "Lint 會在需要時自動執行 llama-server（與在終端機手動跑的效果相同）。若埠上已有服務則不會重複啟動。",
+                detail: "Lint 會在需要時自動啟動自己的本機模型服務。關閉後可在此手動啟動。",
                 isOn: Bindable(app.settings).localServerAutoStart
             )
         } header: {
@@ -386,7 +380,7 @@ struct LocalServerSection: View {
                     Text("自訂（Hugging Face -hf）").tag(LocalModelSource.custom)
                 }
                 if app.settings.localModelSource == .custom {
-                    TextField("模型 (HuggingFace -hf)", text: Bindable(app.settings).model)
+                    TextField("模型 (HuggingFace -hf)", text: Bindable(app.settings).localHFModel)
                     Text("llama-server 會自己下載這個模型到 Hugging Face 快取（首次啟動較久）。")
                         .sectionNote()
                 }
@@ -408,7 +402,7 @@ struct LocalServerSection: View {
         } header: {
             Text("設定")
         } footer: {
-            Text("改完參數後請按「重新啟動」才會套用。若顯示「外部已啟動」，「啟動」不會重開行程。")
+            Text("改完參數後請按「重新啟動」才會套用。")
                 .sectionNote()
         }
         .onChange(of: app.settings.localModelSource) { _, _ in Task { await coordinator.refresh() } }
@@ -514,8 +508,10 @@ struct LocalServerSection: View {
             return String(localized: "未運行")
         case .starting:
             return String(localized: "啟動中（首次載入模型會較久）…")
-        case .running(_, let managed):
-            return managed ? String(localized: "運行中（由 Lint 管理）") : String(localized: "運行中（外部已啟動）")
+        case .stopping:
+            return String(localized: "停止中…")
+        case .running:
+            return String(localized: "運行中（由 Lint 管理）")
         case .failed(let message):
             return message
         }

@@ -24,7 +24,7 @@ Lint 用輔助功能讀取你正在使用的 App 裡的文字。預設設定下�
 - 即時檢查會在你打字時讀取焦點欄位；以英文為主的文字，停頓片刻後會在背景準備建議。
 - `⌥⌘K` 會讀焦點欄位，檢查其中的選取或游標所在的段落。欄位讀不到文字時，會全選並複製整個欄位。`⌥⌘L` 讀取選取範圍，輔助功能讀不到時用 ⌘C 複製。
 
-兩種背景監看都可以在「設定 → 一般」關閉，快捷鍵照常可用。安全輸入框會略過。密碼管理器（1Password、Bitwarden、KeePassXC）以及系統的「密碼」與「鑰匙圈存取」不會被讀取。開在瀏覽器裡的網頁銀行不在這份名單上。被檢查的文字，包含在背景準備的，會送到你選的模型。本機模型讓文字留在這台 Mac；在其他地方執行的模型會收到這些文字。
+兩種背景監看都可以在「設定 → 一般」關閉，快捷鍵照常可用。安全輸入框會略過。密碼管理器（1Password、Bitwarden、KeePassXC）以及系統的「密碼」與「鑰匙圈存取」不會被讀取。開在瀏覽器裡的網頁銀行不在這份名單上。檢查的文字，包含背景預取，只由這台 Mac 上的模型處理。
 
 **觀察模式**（「設定 → 記憶」；預設關閉，且需先啟用記憶）：Lint 在某個輸入框給過建議後，會每 100 毫秒繼續讀取那一個輸入框，直到文字送出（輸入框清空）、輸入框消失、Lint 在另一個輸入框給了建議，或 10 分鐘沒有變動為止，用來了解建議有沒有被採用、哪些改動你不想要。讀到的文字只在記憶體裡比對，停止追蹤時就丟棄；不會寫入磁碟，也不會送給模型。保存在 `LintLearning.sqlite` 的只有：各 App（以 bundle ID 為鍵）採用與未採用建議的次數，會隨時間淡出；另外四個同樣的計數，記錄建議想改而你保留自己寫法的次數（縮寫、結尾句點、開頭大小寫）；各 App 各語氣被採用的建議次數，以及由這些次數學到的各 App 調整（bundle ID、是否還自動準備建議、一個語氣名稱）；「打開後沒有採用」或「取代後又在輸入框裡修改」的建議的帶金鑰雜湊事件，不含任何文字；以及和其他記憶同一種的記憶（要保留的一個字或一小段詞組），可在「管理記憶」查看並刪除。只追蹤校對的建議；安全輸入框與上面列出的 App 一律不讀。關閉觀察模式會立刻停止讀取，「重設記憶資料庫」會刪除這些次數。
 
@@ -36,9 +36,9 @@ Lint 會向 GitHub API 查詢最新的正式版，預設每週一次，或在你
 
 ## Local model
 
-Lint's own llama-server listens only on `127.0.0.1` and only answers Lint: it is started with a random key that Lint makes each time it starts, passes on standard input and never shows or logs, and it sends no CORS headers that would let a web page read its answers. Settings → Model → **Other Apps** (off by default) opens a second port, also on `127.0.0.1` only, for other apps and web pages on this Mac. It needs one of its own keys (each kept in the Keychain; you can make one per app, and revoking one stops it at once), accepts only `Host: 127.0.0.1` or `localhost`, lets a web page in only if its address is on the allowed list (pages on this Mac by default; you add your own pages on your network or domain, and no other website or local file gets in), lets browser extensions in only with their own switch (off by default), and passes on only the OpenAI chat, completion and model-list requests. The diagnostic log records only counts, status codes, times and the first characters of the ID of the key used, never their text, the keys, their names or the sites that sent them.
+Lint's llama-server binds to `127.0.0.1`. Lint verifies it is using the child it started before sending authenticated requests. The key is random, stays in memory and goes to the child through standard input. The bundled runtime restricts CORS. Apple Intelligence uses the device model. Lint offers no separate model API for other apps.
 
-Lint 自己的 llama-server 只監聽 `127.0.0.1`，而且只回應 Lint：啟動時帶著 Lint 每次開啟時產生的隨機金鑰，經由標準輸入傳入，從不顯示或寫進記錄；它也不送出會讓網頁讀到回應的 CORS 標頭。「設定 → 模型 → **其他 app 使用**」（預設關閉）會為這台 Mac 上的其他 app 與網頁開第二個埠，同樣只監聽 `127.0.0.1`。它需要自己的其中一把金鑰（每把都存在鑰匙圈；可以給每個 app 各一把，註銷一把會立刻停用）、只接受 `Host: 127.0.0.1` 或 `localhost`、只讓允許清單上的網頁使用（預設是這台 Mac 上的網頁；區域網路或自己網域上的自製網頁要自己加入，其他網站與本機檔案一律不行）、只在打開自己的開關（預設關閉）時讓瀏覽器擴充功能使用，而且只轉送 OpenAI 的對話、補全與模型清單請求。診斷記錄對這些請求只記次數、狀態碼、時間，以及所用金鑰 ID 的前幾個字元，不記內容、金鑰本身與名稱，也不記是哪個網站送來的。
+Lint 的 llama-server 只監聽 `127.0.0.1`。Lint 先確認監聽者是自己啟動的子行程，再送出經驗證的請求。隨機金鑰只留在記憶體，經標準輸入傳入子行程。內建版本限制 CORS。Apple Intelligence 使用裝置端模型。Lint 已移除供其他 app 使用的模型 API。
 
 ## Diagnostic log
 

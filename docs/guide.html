@@ -136,7 +136,7 @@
         <span class="zh">從下載到第一個建議，一步一步來。每一步都會告訴你，繼續之前應該看到什麼。</span>
       </p>
       <ul class="chips">
-        <li>Lint 0.16.1</li>
+        <li>Lint 0.17.0</li>
         <li>macOS 14+</li>
         <li>Apple Silicon</li>
       </ul>
@@ -156,7 +156,6 @@
         <li><a href="#use"><span class="en">Use Lint</span><span class="zh">開始使用</span></a></li>
         <li><a href="#settings"><span class="en">Settings</span><span class="zh">設定</span></a></li>
         <li><a href="#learning"><span class="en">Memory and dreaming</span><span class="zh">記憶與作夢</span></a></li>
-        <li><a href="#local-api"><span class="en">Other apps</span><span class="zh">其他 app 使用</span></a></li>
         <li><a href="#trouble"><span class="en">Troubleshooting</span><span class="zh">疑難排解</span></a></li>
       </ol>
     </nav>
@@ -184,18 +183,13 @@
         </article>
         <article>
           <h3><span class="en">Your text stays on your Mac</span><span class="zh">文字留在你的 Mac 上</span></h3>
-          <p class="en">Lint's local AI (a bundled llama.cpp running Gemma 4 E4B) and Apple Intelligence both run on the device; the network is only used to download the model and to check GitHub for Lint updates. If you prefer, point Lint at an OpenAI-compatible endpoint such as Ollama or LM Studio; an API key, if it needs one, is kept in the Keychain.</p>
-          <p class="zh">Lint 的本機 AI（內建 llama.cpp 執行 Gemma 4 E4B）和 Apple Intelligence 都在這台 Mac 上執行，只有下載模型和到 GitHub 檢查 Lint 更新時需要網路。也可以改接 Ollama、LM Studio 等 OpenAI 相容端點；需要 API Key 的話，Key 存在鑰匙圈。</p>
+          <p class="en">Lint Local AI and Apple Intelligence both run on this Mac. Lint uses the network for model downloads and GitHub update checks.</p>
+          <p class="zh">Lint 本機 AI 與 Apple Intelligence 都在這台 Mac 上執行。Lint 使用網路下載模型及向 GitHub 檢查更新。</p>
         </article>
         <article>
           <h3><span class="en">Memory and dreaming (optional)</span><span class="zh">記憶與作夢（選用）</span></h3>
           <p class="en">Turn on Memory and Lint writes down the mistakes you correct as short rules, stored only on your Mac, reminds the model of them from the next suggestion on, and forgets the ones that don’t come back while it dreams. Observation Mode also learns from the text you actually send. You can read and delete every memory. <a href="#learning">How memory and dreaming work</a></p>
           <p class="zh">開啟記憶後，Lint 會把你修正過的錯誤記成簡短規則，只存在你的 Mac，下一次建議就開始提醒模型，沒有再出現的會在作夢時忘記。「觀察模式」還會從你實際送出的文字學習。每一條記憶都能查看與刪除。<a href="#learning">記憶與作夢怎麼運作</a></p>
-        </article>
-        <article>
-          <h3><span class="en">Other apps can use the model (optional)</span><span class="zh">讓其他 app 使用模型（選用）</span></h3>
-          <p class="en">Turn on Other Apps and your own scripts, apps and local web pages can call Lint's local model through an OpenAI-compatible API on this Mac, with a key. Lint's own suggestions always come first. <a href="#local-api">How it works</a></p>
-          <p class="zh">開啟「其他 app 使用」後，你自己的腳本、App 和本機網頁就能用金鑰，透過這台 Mac 上的 OpenAI 相容 API 呼叫 Lint 的本機模型。Lint 自己的建議永遠優先。<a href="#local-api">怎麼運作</a></p>
         </article>
         <article>
           <h3><span class="en">Made to fit you</span><span class="zh">依你的習慣調整</span></h3>
@@ -226,16 +220,16 @@
 
       <article class="step">
         <div class="step-head"><span class="step-num">1</span><h3><span class="en">Download the DMG</span><span class="zh">下載 DMG</span></h3></div>
-        <p class="en">Open <a href="https://github.com/davislinyd/Lint/releases/latest" target="_blank" rel="noopener noreferrer">the latest release on GitHub</a> and click <code>Lint-0.16.1-macOS-arm64.dmg</code> under <strong>Assets</strong>. A newer release has a newer number in the name.</p>
-        <p class="zh">打開 <a href="https://github.com/davislinyd/Lint/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 上的最新版本</a>，在 <strong>Assets</strong> 下點 <code>Lint-0.16.1-macOS-arm64.dmg</code>。之後的版本檔名裡的版本號會不同。</p>
+        <p class="en">Open <a href="https://github.com/davislinyd/Lint/releases/latest" target="_blank" rel="noopener noreferrer">the latest release on GitHub</a> and click <code>Lint-0.17.0-macOS-arm64.dmg</code> under <strong>Assets</strong>. A newer release has a newer number in the name.</p>
+        <p class="zh">打開 <a href="https://github.com/davislinyd/Lint/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 上的最新版本</a>，在 <strong>Assets</strong> 下點 <code>Lint-0.17.0-macOS-arm64.dmg</code>。之後的版本檔名裡的版本號會不同。</p>
         <p class="check en">The DMG is in your Downloads folder.</p>
         <p class="check zh">「下載項目」資料夾裡有這個 DMG。</p>
         <figure>
-          <a class="shot flat" href="assets/guide/shared/github-release.png" target="_blank" rel="noopener"><img src="assets/guide/shared/github-release.png" alt="The Lint v0.16.1 release on GitHub with the DMG under Assets" width="1036" height="470" loading="lazy"></a>
+          <a class="shot flat" href="assets/guide/shared/github-release.png" target="_blank" rel="noopener"><img src="assets/guide/shared/github-release.png" alt="Example Lint release on GitHub with the DMG under Assets" width="1036" height="470" loading="lazy"></a>
           <figcaption><span class="en">Click the <code>.dmg</code> file under Assets.</span><span class="zh">在 Assets 下點 <code>.dmg</code> 檔。</span></figcaption>
         </figure>
-        <div class="note en"><p><strong>Optional:</strong> to check the download, also get <code>Lint-0.16.1-macOS-arm64.dmg.sha256</code>, then run <code>shasum -a 256 -c Lint-0.16.1-macOS-arm64.dmg.sha256</code> in Terminal, in the folder that holds both files. It prints <code>OK</code>.</p></div>
-        <div class="note zh"><p><strong>選用：</strong>想確認下載無誤，可以一併下載 <code>Lint-0.16.1-macOS-arm64.dmg.sha256</code>，在放著這兩個檔案的資料夾打開「終端機」，執行 <code>shasum -a 256 -c Lint-0.16.1-macOS-arm64.dmg.sha256</code>，會印出 <code>OK</code>。</p></div>
+        <div class="note en"><p><strong>Optional:</strong> to check the download, also get <code>Lint-0.17.0-macOS-arm64.dmg.sha256</code>, then run <code>shasum -a 256 -c Lint-0.17.0-macOS-arm64.dmg.sha256</code> in Terminal, in the folder that holds both files. It prints <code>OK</code>.</p></div>
+        <div class="note zh"><p><strong>選用：</strong>想確認下載無誤，可以一併下載 <code>Lint-0.17.0-macOS-arm64.dmg.sha256</code>，在放著這兩個檔案的資料夾打開「終端機」，執行 <code>shasum -a 256 -c Lint-0.17.0-macOS-arm64.dmg.sha256</code>，會印出 <code>OK</code>。</p></div>
       </article>
     </section>
 
@@ -282,13 +276,13 @@
           <li><strong>Download AI Model</strong> (recommended): Lint downloads and installs everything it needs and runs Gemma 4 E4B on your Mac. It catches more mistakes. One download of about 5.15 GB.</li>
           <li><strong>Use Apple Intelligence Instead</strong>: uses the on-device model built into macOS, with no download. It mostly fixes typos and basic grammar. This button appears only when your Mac can use Apple Intelligence.</li>
           <li><strong>Later</strong>: closes the window. Until Lint is ready, opening Settings or pressing <span class="kbd-inline">⌥⌘K</span> or <span class="kbd-inline">⌥⌘L</span> brings this window back.</li>
-          <li><strong>Use Another Model Source…</strong>: opens Settings, for example to use an OpenAI-compatible endpoint instead.</li>
+          <li><strong>Use Another Model Source…</strong>: opens Settings, for example to choose Apple Intelligence.</li>
         </ul>
         <ul class="zh">
           <li><strong>「下載 AI 模型」</strong>（建議）：Lint 會幫你下載並安裝所有需要的元件，在你的 Mac 上執行 Gemma 4 E4B，能抓出較多錯誤。需要下載一次，約 5.15 GB。</li>
           <li><strong>「改用 Apple Intelligence」</strong>：使用 macOS 內建的裝置端模型，不必下載，主要修正拼字與基本文法。只有這台 Mac 能使用 Apple Intelligence 時才會出現這個按鈕。</li>
           <li><strong>「稍後」</strong>：先關閉視窗。在 Lint 能運作之前，打開設定或按 <span class="kbd-inline">⌥⌘K</span>、<span class="kbd-inline">⌥⌘L</span> 都會回到這個視窗。</li>
-          <li><strong>「使用其他模型來源…」</strong>：打開設定，例如改用 OpenAI 相容端點。</li>
+          <li><strong>「使用其他模型來源…」</strong>：打開設定，例如改用 Apple Intelligence。</li>
         </ul>
         <figure>
           <a class="shot en" href="assets/guide/en/setup-welcome.png" target="_blank" rel="noopener"><img src="assets/guide/en/setup-welcome.png" alt="The Welcome to Lint window" width="632" height="700" loading="lazy"></a>
@@ -390,7 +384,7 @@
           <li><strong>模式</strong>：文法校對與潤飾、翻譯，或自訂 Prompt。</li>
           <li><strong>語氣</strong>：保留原語氣、「道地」（只有校對有，在你選別的語氣之前是預設）、正式、輕鬆或簡潔。</li>
           <li><strong>覆蓋取代</strong> <span class="kbd-inline">⌘⏎</span>、<strong>複製</strong> <span class="kbd-inline">⌥⌘C</span>、<strong>重試</strong> <span class="kbd-inline">⌥⌘⏎</span>。勾選<strong>「編輯」</strong>可以先修改結果再使用。</li>
-          <li><strong>輸入時即時產生</strong>：輸入或修改原文時，停下來一下結果就會跟著更新。使用自動、Apple Intelligence 或 Lint 本機 AI 時預設開啟；按次計費的模型來源不提供。</li>
+          <li><strong>輸入時即時產生</strong>：輸入或修改原文時，停下來一下結果就會跟著更新。使用自動、Apple Intelligence 或 Lint 本機 AI 時預設開啟。</li>
         </ul>
         <div class="note en"><p><strong>Write it in Chinese</strong> when you know what you mean but not how to say it. Select Chinese or mixed text with Idiomatic, Formal, Casual or Concise, and Lint writes it the way a native English speaker would, always in English. For example, 「抱歉，這個需求我們這季排不進去，下季再評估看看。」 becomes “Sorry, we can't fit this request into this quarter. Let's reassess it next quarter.” In Formal, 「我覺得這個方案風險太高，建議我們先做小範圍測試，再決定要不要全面上線。」 becomes “I believe this proposal carries too much risk. I suggest we conduct a small-scale test first before deciding on a full-scale launch.” The reference translation under the suggestion shows what the English says. Read the result before you replace the original: the small local model sometimes rewords text that was already natural.</p></div>
         <div class="note zh"><p><strong>直接寫中文</strong>：知道想說什麼、卻不知道英文怎麼說的時候，選取中文或中英夾雜的文字並使用「道地」「正式」「輕鬆」或「簡潔」，Lint 會用英語母語者會說的方式寫出來，輸出一律是英文。例如「抱歉，這個需求我們這季排不進去，下季再評估看看。」會變成 “Sorry, we can't fit this request into this quarter. Let's reassess it next quarter.”；在「正式」下，「我覺得這個方案風險太高，建議我們先做小範圍測試，再決定要不要全面上線。」會變成 “I believe this proposal carries too much risk. I suggest we conduct a small-scale test first before deciding on a full-scale launch.”。建議下方的參考譯文會顯示這段英文在說什麼。取代原文之前請先看過結果：本機的小型模型有時會把本來就很道地的句子改寫。</p></div>
@@ -449,8 +443,8 @@
 
       <article class="step">
         <div class="step-head"><span class="step-num">11</span><h3><span class="en">Model</span><span class="zh">模型</span></h3></div>
-        <p class="en">Under <strong>Model Source</strong>, pick where suggestions come from: Automatic, Apple Intelligence, Local llama.cpp (managed by Lint), or an OpenAI-compatible endpoint (Ollama, LM Studio); an API key, if the endpoint needs one, is kept in the Keychain. OpenAI, Anthropic and Google Gemini are listed but greyed out until they have been tested. For the local AI you can pick the model (Gemma 4 E4B is recommended; Qwen3 4B and Gemma 4 12B are optional), start or stop the server, and remove a model. The model list and the server controls are also in the menu bar menu (step 9).</p>
-        <p class="zh">在<strong>「模型來源」</strong>選擇建議的來源：自動、Apple Intelligence、本機 llama.cpp（由 Lint 管理），或 OpenAI 相容端點（Ollama、LM Studio）；端點需要 API Key 的話，Key 存在鑰匙圈。OpenAI、Anthropic、Google Gemini 會列出，但在測試過之前是灰色、不能選。使用本機 AI 時，可以選模型（建議 Gemma 4 E4B，也可以改用 Qwen3 4B 或 Gemma 4 12B）、啟動或停止服務，以及移除模型。選單列選單也有同樣的模型清單與服務控制（見第 9 步）。</p>
+        <p class="en">Choose <strong>Automatic</strong>, <strong>Apple Intelligence</strong> or <strong>Lint Local AI</strong>. A previously selected external model source switches to Automatic on upgrade. In Local AI, use the model list and the controls for starting, stopping or removing the local model.</p>
+        <p class="zh">在<strong>「模型來源」</strong>選擇「自動」、Apple Intelligence 或「Lint 本機 AI」。原本使用的外部模型來源會在升級後切換至「自動」。本機 AI 提供模型清單，以及啟動、停止和移除控制。</p>
         <figure>
           <a class="shot en" href="assets/guide/en/settings-model.png" target="_blank" rel="noopener"><img src="assets/guide/en/settings-model.png" alt="Settings, Model pane" width="984" height="812" loading="lazy"></a>
           <a class="shot zh" href="assets/guide/zh/settings-model.png" target="_blank" rel="noopener"><img src="assets/guide/zh/settings-model.png" alt="設定的「模型」頁" width="984" height="812" loading="lazy"></a>
@@ -458,8 +452,6 @@
         </figure>
         <div class="note en"><p><strong>Memory:</strong> Gemma 4 12B needs much more memory. On a 16 GB Mac it can make the system very slow.</p></div>
         <div class="note zh"><p><strong>記憶體：</strong>Gemma 4 12B 需要多很多記憶體，在 16 GB 的 Mac 上可能讓系統變得非常慢。</p></div>
-        <p class="en"><strong>Other Apps</strong> (off by default) lets apps and web pages on this Mac use the local model through an OpenAI-compatible API at <code>http://127.0.0.1:8001/v1</code>, with the key shown there. Lint always comes first: while it needs the model, other requests wait, or are interrupted and sent again. Web pages also need their site in <strong>Allowed websites</strong> (pages on this Mac by default). See <a href="#local-api">Other apps</a>.</p>
-        <p class="zh"><strong>「其他 app 使用」</strong>（預設關閉）讓這台 Mac 上的其他 app 和網頁，透過 <code>http://127.0.0.1:8001/v1</code> 的 OpenAI 相容 API 使用本機模型，金鑰就顯示在同一處。Lint 永遠優先：它需要模型時，其他請求會等候，或被中斷後重送。網頁還需要它的網站在<strong>「允許的網站」</strong>裡（預設只有這台 Mac 上的網頁）。見<a href="#local-api">「其他 app 使用」</a>。</p>
       </article>
 
       <article class="step">
@@ -512,12 +504,12 @@
           <ul class="en">
             <li>A memory comes from what you do with a suggestion. Editing the result before you replace your text counts the most, because those are your own words; replacing counts less, copying a little, and asking for a rewrite records nothing.</li>
             <li>A new memory is used from the next suggestion on: it is short-term. If its pattern comes back within 7 days, or the model applies it and you accept that, it becomes long-term; if not, it is forgotten while dreaming. A change the model made that depends on its sentence, such as “tickets” for “ticket”, is used only once it comes back. Undoing what a memory asks for counts twice as much against it, and forgets it at once unless it is well established.</li>
-            <li>When you write, Lint adds the few memories that fit your text, at most five short lines, to the end of the prompt. With Lint's local AI or Apple Intelligence they never leave your Mac; with a cloud provider they are sent along with your text.</li>
+            <li>When you write, Lint adds the few memories that fit your text, at most five short lines, to the end of the prompt. Both the memories and your text stay on your Mac.</li>
           </ul>
           <ul class="zh">
             <li>記憶來自你怎麼處理建議。在取代前先修改結果最有份量，因為那是你自己的用字；直接取代次之，複製只算一點，要求重寫則不會記下任何東西。</li>
             <li>新記下的記憶從下一次建議就開始使用，這是短期記憶。7 天內同樣的樣式又出現，或模型照提醒改了而你接受，它就轉成長期記憶；沒有的話就在作夢時忘記。模型改的、要看句子而定的修正（例如「tickets」改成「ticket」）要再出現一次才會使用。你若推翻某條記憶要求的改法，扣分是加分的兩倍，而且除非它已經很穩固，否則會立刻忘記。</li>
-            <li>你寫作時，Lint 只把符合這段文字的少數記憶（最多五行短句）加在 prompt 結尾。使用 Lint 本機 AI 或 Apple Intelligence 時，它們不會離開你的 Mac；使用雲端服務時，會隨你的文字一起送出。</li>
+            <li>你寫作時，Lint 只把符合這段文字的少數記憶（最多五行短句）加在 prompt 結尾。這些文字只由這台 Mac 上的模型處理。</li>
           </ul>
         </article>
         <article>
@@ -570,94 +562,6 @@
     </section>
 
     <!-- ============================================================ -->
-    <section class="part" id="local-api">
-      <h2><span class="en">Other apps</span><span class="zh">其他 app 使用</span></h2>
-      <p class="part-lead en">Optional, and off by default. With it on, scripts, other apps, browser extensions and your own web pages on this Mac can use Lint's local model through an OpenAI-compatible API, with a key. Lint's own suggestions always come first. It works only while Lint runs and uses its local model, not Apple Intelligence.</p>
-      <p class="part-lead zh">選用功能，預設關閉。開啟後，這台 Mac 上的腳本、其他 App、瀏覽器擴充功能和自製網頁可以用金鑰，透過 OpenAI 相容 API 使用 Lint 的本機模型。Lint 自己的建議永遠優先。只在 Lint 執行、而且使用本機模型（不是 Apple Intelligence）時可用。</p>
-
-      <article class="step">
-        <div class="step-head"><span class="step-num">15</span><h3><span class="en">Turn on Other Apps</span><span class="zh">開啟「其他 app 使用」</span></h3></div>
-        <p class="en">Open <strong>Settings… → Model</strong> with <strong>Local llama.cpp</strong> as the source, and under <strong>Other Apps</strong> turn on <strong>Let other apps use the local model</strong>. Copy the <strong>URL</strong> (<code>http://127.0.0.1:8001/v1</code>; the API port can be changed) and a key: give each app or page its own with <strong>Add API Key</strong> and a name, or use <strong>Default</strong> (<strong>Show</strong>, <strong>Copy</strong>). The section also has a ready-made example to copy.</p>
-        <p class="zh">在模型來源是<strong>「本機 llama.cpp」</strong>的<strong>「設定… → 模型」</strong>，到<strong>「其他 app 使用」</strong>打開<strong>「讓其他 app 使用本機模型」</strong>。拷貝<strong>「網址」</strong>（<code>http://127.0.0.1:8001/v1</code>，API 埠可以改）和一把金鑰：可以用<strong>「新增 API Key」</strong>取個名稱，給每個 App 或網頁各自一把，或使用<strong>「預設」</strong>那把（<strong>「顯示」</strong>、<strong>「拷貝」</strong>）。同一區也有可以直接拷貝的範例。</p>
-        <figure>
-          <a class="shot en" href="assets/guide/en/settings-other-apps.png" target="_blank" rel="noopener"><img src="assets/guide/en/settings-other-apps.png" alt="The Other Apps section in Settings, Model: the switch, status, URL, API port, keys, allowed websites, the browser extensions switch and an example" width="984" height="1013" loading="lazy"></a>
-          <a class="shot zh" href="assets/guide/zh/settings-other-apps.png" target="_blank" rel="noopener"><img src="assets/guide/zh/settings-other-apps.png" alt="設定「模型」頁的「其他 app 使用」：開關、狀態、網址、API 埠、金鑰清單、允許的網站、瀏覽器擴充功能開關與範例" width="984" height="991" loading="lazy"></a>
-          <figcaption><span class="en">Other Apps, in Settings → Model.</span><span class="zh">「設定 → 模型」裡的「其他 app 使用」。</span></figcaption>
-        </figure>
-        <p class="check en">The status says <strong>On, accepting only this Mac (127.0.0.1:8001)</strong>.</p>
-        <p class="check zh">狀態顯示<strong>「已開啟，只接受這台 Mac（127.0.0.1:8001）」</strong>。</p>
-        <div class="note en"><p><strong>Keys:</strong> treat each like a password. <strong>Revoke…</strong> stops one key at once, so only the apps that use it lose access (a request already under way finishes). Turning the setting off closes the port at once; nothing restarts.</p></div>
-        <div class="note zh"><p><strong>金鑰：</strong>每把都請當作密碼保管。<strong>「註銷…」</strong>會立刻停用其中一把，只有用它的 App 會失去權限（已經在進行的請求會跑完）。關掉這個設定會立刻關閉埠，不必重新啟動任何東西。</p></div>
-      </article>
-
-      <div class="info-grid">
-        <article>
-          <h3><span class="en">Call it from an app or a script</span><span class="zh">從 App 或腳本呼叫</span></h3>
-          <p class="en">Send the key as <code>Authorization: Bearer &lt;key&gt;</code> or <code>X-Api-Key: &lt;key&gt;</code>. The routes are <code>POST /v1/chat/completions</code>, <code>POST /v1/completions</code>, <code>GET /v1/models</code> and <code>GET /health</code>; streaming works. Any OpenAI client library works with the URL as its base URL. In these examples, put your key in <code>LINT_API_KEY</code> first.</p>
-          <p class="zh">金鑰以 <code>Authorization: Bearer &lt;金鑰&gt;</code> 或 <code>X-Api-Key: &lt;金鑰&gt;</code> 送出。可用的路徑是 <code>POST /v1/chat/completions</code>、<code>POST /v1/completions</code>、<code>GET /v1/models</code> 與 <code>GET /health</code>，也支援串流。任何 OpenAI 用戶端程式庫，把上面的網址設成 base URL 就能用。下面的範例請先把金鑰放進 <code>LINT_API_KEY</code>。</p>
-<pre class="code-block">curl http://127.0.0.1:8001/v1/chat/completions \
-  -H "Authorization: Bearer $LINT_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello"}]}'</pre>
-<pre class="code-block">import os
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:8001/v1", api_key=os.environ["LINT_API_KEY"])
-reply = client.chat.completions.create(
-    model="gemma",  # any name: Lint runs one model
-    messages=[{"role": "user", "content": "Hello"}],
-)
-print(reply.choices[0].message.content)</pre>
-          <p class="en">Using an AI agent such as Claude Code, Codex or Cursor? Give it <a href="https://github.com/davislinyd/Lint/blob/main/docs/LOCAL-API-AGENT-PROMPT.md" target="_blank" rel="noopener noreferrer">this prompt</a>: it tells the agent how to call the API, wait its turn and handle errors.</p>
-          <p class="zh">用 Claude Code、Codex、Cursor 等 AI agent 的話，把<a href="https://github.com/davislinyd/Lint/blob/main/docs/LOCAL-API-AGENT-PROMPT.md" target="_blank" rel="noopener noreferrer">這份 prompt</a>（英文）交給它：裡面說明怎麼呼叫 API、怎麼等候輪到它，以及怎麼處理錯誤。</p>
-        </article>
-        <article>
-          <h3><span class="en">Use it from a web page</span><span class="zh">從網頁使用</span></h3>
-          <ul class="en">
-            <li>A page you made can use the API only if its address is in <strong>Allowed websites</strong>, and it needs a key too. By default the list holds pages served from this Mac: <code>http://localhost</code>, <code>http://127.0.0.1</code> and <code>https://localhost</code>, at any port.</li>
-            <li>For a page on your local network or your own domain, add its <code>http</code> or <code>https</code> address, such as <code>http://192.168.1.5:3000</code> or <code>https://tool.example.com</code>; <code>https://*.example.com</code> covers every subdomain of <code>example.com</code>. <strong>Restore Defaults</strong> takes them out again. Other websites and local files (<code>file://</code>) cannot get in.</li>
-            <li><strong>Allow browser extensions to use the API</strong> (off) lets extensions in Chrome, Brave, Edge, Firefox and Safari in, with a key. Extensions can see the pages you browse, so give a key only to ones you trust.</li>
-            <li><strong>Browsers differ</strong>: Chrome and Brave let an allowed <code>https</code> website in, and Chrome an <code>http</code> page on the local network. Safari does not let any <code>https</code> page connect to an <code>http</code> address on this Mac, so in Safari no <code>https</code> page can use it.</li>
-          </ul>
-          <ul class="zh">
-            <li>自製網頁的網址必須在<strong>「允許的網站」</strong>裡才能使用 API，而且一樣需要金鑰。清單預設只有這台 Mac 上的網頁：<code>http://localhost</code>、<code>http://127.0.0.1</code> 與 <code>https://localhost</code>，任何埠都可以。</li>
-            <li>架在區域網路或自己網域上的網頁，可以加入它的 <code>http</code> 或 <code>https</code> 網址，例如 <code>http://192.168.1.5:3000</code> 或 <code>https://tool.example.com</code>；<code>https://*.example.com</code> 代表 <code>example.com</code> 底下的所有子網域。<strong>「恢復預設」</strong>會再把它們移除。其他網站與本機檔案（<code>file://</code>）都不能用。</li>
-            <li><strong>「允許瀏覽器擴充功能使用 API」</strong>（預設關閉）會放行 Chrome、Brave、Edge、Firefox 與 Safari 的擴充功能，一樣需要金鑰。擴充功能看得到你瀏覽的網頁，只把金鑰給你信任的擴充功能。</li>
-            <li><strong>瀏覽器之間有差異</strong>：Chrome 與 Brave 會讓允許的 <code>https</code> 網站使用，Chrome 也讓區域網路上的 <code>http</code> 網頁使用；Safari 不讓任何 <code>https</code> 網頁連到這台 Mac 的 <code>http</code> 位址，所以在 Safari 上 <code>https</code> 網頁都無法使用。</li>
-          </ul>
-        </article>
-        <article>
-          <h3><span class="en">Lint comes first</span><span class="zh">Lint 永遠優先</span></h3>
-          <ul class="en">
-            <li>The model answers one request at a time. When Lint needs it for a suggestion, a translation or to warm up while you type, the other app's request is interrupted at once.</li>
-            <li>If that request had not received anything yet, Lint sends it again when it is done, so the app only waits longer. A streamed answer that was already under way ends with an error (<code>preempted_by_lint</code>).</li>
-            <li>While Lint uses the model, for 3 seconds after, and while you type, other requests wait: at most 8 of them, each for up to 2 minutes. Beyond that they get <code>503</code> with <code>Retry-After</code>.</li>
-            <li>On a test Mac, with another app generating a long answer, a suggestion still came in 0.4–1.3 seconds.</li>
-          </ul>
-          <ul class="zh">
-            <li>模型一次只處理一個請求。Lint 需要它來給建議、翻譯，或在你打字時暖機，其他 app 的請求會立刻被中斷。</li>
-            <li>如果那個請求還沒收到任何回應，Lint 用完後會自動重送，那個 App 只會覺得比較慢。已經開始串流的回答則以錯誤（<code>preempted_by_lint</code>）結束。</li>
-            <li>Lint 使用模型時、之後 3 秒內，以及你打字時，其他請求會等候：最多 8 個、每個最多 2 分鐘，超過就回 <code>503</code> 並附 <code>Retry-After</code>。</li>
-            <li>實測在其他 app 正在產生長回答時，建議仍在 0.4–1.3 秒內出來。</li>
-          </ul>
-        </article>
-        <article>
-          <h3><span class="en">What stays protected</span><span class="zh">哪些仍受保護</span></h3>
-          <ul class="en">
-            <li>The port listens on <code>127.0.0.1</code> only, so other computers cannot reach it, and a request must name <code>127.0.0.1</code> or <code>localhost</code>.</li>
-            <li>Lint's own model server (port 8000) answers only Lint: it takes a key Lint makes each time it starts, and web pages cannot read its answers. Only the routes above are passed on.</li>
-            <li>The diagnostic log records counts, status codes and times for these requests, never their text, the key or the site that sent them.</li>
-            <li>Scripts that called <code>http://127.0.0.1:8000</code> directly before Lint 0.16.0 now get <code>401</code>: use the API port and its key instead.</li>
-          </ul>
-          <ul class="zh">
-            <li>這個埠只監聽 <code>127.0.0.1</code>，其他電腦連不到；請求也必須指名 <code>127.0.0.1</code> 或 <code>localhost</code>。</li>
-            <li>Lint 自己的模型服務（8000 埠）只回應 Lint：它帶著 Lint 每次開啟時產生的金鑰，網頁也讀不到它的回應。只有上面那幾個路徑會被轉送。</li>
-            <li>診斷記錄對這些請求只記次數、狀態碼與時間，不記內容、金鑰，也不記是哪個網站送來的。</li>
-            <li>Lint 0.16.0 之前直接呼叫 <code>http://127.0.0.1:8000</code> 的腳本，現在會收到 <code>401</code>：請改用 API 埠與它的金鑰。</li>
-          </ul>
-        </article>
-      </div>
-    </section>
 
     <!-- ============================================================ -->
     <section class="part" id="trouble">

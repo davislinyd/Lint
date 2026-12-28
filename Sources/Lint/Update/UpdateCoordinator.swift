@@ -234,7 +234,11 @@ final class UpdateCoordinator {
                 now: Date(),
                 checkedThisLaunch: checkedThisLaunch
             ) {
-                await runScheduled()
+                if isBusy {
+                    try? await Task.sleep(for: .seconds(60))
+                } else {
+                    await runScheduled()
+                }
             } else if wait == 0 {
                 return
             } else {

@@ -135,6 +135,13 @@ final class LlamaServerLaunchPlanTests: XCTestCase {
 
     // MARK: - Idle sleep
 
+    func testSleepChecksUseTheIntervalActuallyPassedToTheChild() {
+        XCTAssertEqual(plan().idleSleepSeconds, 0)
+        XCTAssertEqual(plan(idleSleepSeconds: 300).idleSleepSeconds, 300)
+        XCTAssertEqual(plan(idleSleepSeconds: 300, extra: "--sleep-idle-seconds 60").idleSleepSeconds, 60)
+        XCTAssertEqual(plan(idleSleepSeconds: 300, extra: "--sleep-idle-seconds=0").idleSleepSeconds, 0)
+    }
+
     func testIdleSleepIsPassedOnlyWhenItIsSwitchedOn() {
         XCTAssertFalse(plan(idleSleepSeconds: 0).arguments.contains("--sleep-idle-seconds"))
         let arguments = plan(idleSleepSeconds: 300).arguments

@@ -257,7 +257,7 @@ final class WritingOutputGuardTests: XCTestCase {
         }
     }
 
-    func testOnlyIdiomaticGuardsLintsOwnModel() {
+    func testOnlyIdiomaticGuardsPlainEnglishOnLintsOwnModel() {
         for mode in WritingMode.allCases {
             for tone in WritingTone.allCases {
                 XCTAssertEqual(

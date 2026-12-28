@@ -79,11 +79,11 @@ Release 說明要寫明未簽章、怎麼開啟、以及每個預覽版都要重
 6. 對安裝後的 App 跑 `codesign --verify --deep --strict` 與 `spctl --assess --type execute`；`codesign -dvv .../LlamaRuntime/arm64/llama-server` 應是 Developer ID、Hardened Runtime、有時間戳、與 App 同一個 Team ID。
 7. 在設定移除模型後按 `⌥⌘K`：應打開「設定本機 AI」導引（開設定、按 `⌥⌘L` 也一樣，導引的「使用其他模型來源…」才會進設定），不出現 Connection refused。
 8. 全程沒有安裝或提到 Homebrew。
-9. 「設定 → 模型 → 其他 app 使用」預設關閉、`lsof -nP -iTCP:8001 -sTCP:LISTEN` 沒有東西；打開後只監聽 `127.0.0.1:8001`，`curl http://127.0.0.1:8001/v1/models` 不帶金鑰回 401、帶設定頁的金鑰回 200；關掉後埠立即關閉。
+9. 確認「其他 app 使用」與外部端點設定已移除，Lint 不再監聽第二個 API 埠。切換至 Apple Intelligence 後，確認 Lint 只停止自己管理的本機模型行程。
 
 ### 在自己的 Mac 上試新版而不動到真實資料
 
-`UserDefaults` 與 Application Support 都不受 `HOME` 影響（Foundation 用 `getpwuid`），所以要這樣隔離：複製 `dist/Lint.app`，用 `plutil -replace CFBundleIdentifier -string app.lint.assistant.e2e` 改 bundle id 並重新簽章（設定就是獨立的網域），設 `LINT_APP_SUPPORT_DIR=<資料夾>` 讓模型與下載落在別處，並用 `defaults write app.lint.assistant.e2e app.lint.localServer.port -int 8127` 換一個埠，避免碰到正在跑的 Lint 與它的 llama-server（要試「其他 app 使用」時，API 埠也換一個：`app.lint.localAPI.port -int 8128`）。若要看未授權輔助功能的畫面，用 `open -n -g --env LINT_APP_SUPPORT_DIR=<資料夾> <App>` 啟動（直接執行二進位檔會繼承終端機的授權）；隔離的副本一旦有授權，會在你打字時監看輸入，先 `defaults write <bundle id> app.lint.liveWatchWhileTyping -bool false`。這些只是本機試用的手段，發版驗收仍以上面的清單為準。
+`UserDefaults` 與 Application Support 都不受 `HOME` 影響（Foundation 用 `getpwuid`），所以要這樣隔離：複製 `dist/Lint.app`，用 `plutil -replace CFBundleIdentifier -string app.lint.assistant.e2e` 改 bundle id 並重新簽章（設定就是獨立的網域），設 `LINT_APP_SUPPORT_DIR=<資料夾>` 讓模型與下載落在別處，並用 `defaults write app.lint.assistant.e2e app.lint.localServer.port -int 8127` 換一個埠，避免碰到正在跑的 Lint 與它的 llama-server。若要看未授權輔助功能的畫面，用 `open -n -g --env LINT_APP_SUPPORT_DIR=<資料夾> <App>` 啟動（直接執行二進位檔會繼承終端機的授權）；隔離的副本一旦有授權，會在你打字時監看輸入，先 `defaults write <bundle id> app.lint.liveWatchWhileTyping -bool false`。這些只是本機試用的手段，發版驗收仍以上面的清單為準。
 
 ## 一次性設定
 

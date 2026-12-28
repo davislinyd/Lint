@@ -68,6 +68,8 @@ final class FloatingPanelViewModel {
     /// The text `translationText` is a gloss of, once that gloss is complete.
     private var glossSource: String?
     private var streamTask: Task<Void, Never>?
+    private var warmupTask: Task<Void, Never>?
+    private var providerGeneration: UInt64 = 0
     /// What the panel last asked the model for, from its own text. Live output sends a request only
     /// when the panel asks for something else now.
     private var liveRequested: WritingRequestKey?
@@ -92,6 +94,7 @@ final class FloatingPanelViewModel {
         let usedMemoryIDs: [UUID]
         /// The engine that wrote it (Automatic resolved), as recorded with feedback.
         let provider: ProviderKind
+        let model: String
         /// What a translation was written in; nil for the other tasks.
         let translationLanguage: TranslationLanguage?
     }
@@ -112,6 +115,7 @@ final class FloatingPanelViewModel {
     private var prefetchError: String?
     /// The engine the prefetch went to, and for the on-device path what the output check made of it.
     private var prefetchProvider: ProviderKind = .localLlama
+    private var prefetchModel = ""
     private var prefetchNote: String?
     private var prefetchIsSuggestion = true
     private var prefetchAttachedToUI = false
@@ -187,29 +191,11 @@ final class FloatingPanelViewModel {
         prefetchIsSuggestion = true
         let adopted = result
         // Built now, not when the request goes out: it has to be the prompt that `key` stands for.
-        let prompts = PrefetchPrompts(
-            standard: Self.terseSystemPrompt(settings.effectiveSystemPrompt(for: key.mode, tone: key.tone)),
-            apple: settings.effectiveSystemPrompt(for: key.mode, tone: key.tone, profile: .english(.appleOnDevice)),
-            local: settings.effectiveSystemPrompt(for: key.mode, tone: key.tone, profile: .english(.localModel))
-        )
+        let prompts = Dictionary(uniqueKeysWithValues: ProviderKind.allCases.filter { $0 != .automatic }.map {
+            ($0.rawValue, settings.resolvedPrompt(for: key.mode, tone: key.tone, provider: $0))
+        })
         prefetchTask = Task { [weak self] in
             await self?.runPrefetch(for: adopted, key: key, prompts: prompts)
-        }
-    }
-
-    /// A prefetch's prompts, built when it starts: which one is sent depends on the engine the request
-    /// is routed to, which is only known later.
-    private struct PrefetchPrompts {
-        let standard: String
-        let apple: String
-        let local: String
-
-        func prompt(for profile: WritingPromptProfile) -> String {
-            switch profile {
-            case .standard: standard
-            case .english(.appleOnDevice): apple
-            case .english(.localModel): local
-            }
         }
     }
 
@@ -220,19 +206,14 @@ final class FloatingPanelViewModel {
             source: source, mode: mode,
             tone: requestTone(for: mode, app: app).effective(for: source, mode: mode, mixed: settings.mixedTextHandling),
             customPrompt: settings.customPrompt,
-            translationLanguage: settings.translationLanguage
+            translationLanguage: settings.translationLanguage, promptRevision: settings.promptRevision
         )
     }
 
-    /// Prefetch, the bubble and the warm-up ask for the bare text, so they say so.
-    private static func terseSystemPrompt(_ prompt: String) -> String {
-        prompt + "\n回覆只要修正後的全文，不要解釋。"
-    }
-
     /// Proofreading wants near-deterministic output, but llama-server samples at about 0.8 unless
-    /// told otherwise. Hosted OpenAI models may reject the field, so only local and compatible endpoints get it.
+    /// told otherwise.
     private static func rewriteTemperature(for kind: ProviderKind) -> Double? {
-        kind == .localLlama || kind == .openaiCompatible ? 0.3 : nil
+        kind == .localLlama ? 0.3 : nil
     }
 
     private var lastModelActivity = Date.distantPast
@@ -243,14 +224,12 @@ final class FloatingPanelViewModel {
     /// Only for Lint's local server. Apple Intelligence is not warmed up: `LanguageModelSession.prewarm`
     /// made no measurable difference on the development Mac (docs/APPLE-INTELLIGENCE.md), so the model
     /// is touched only by a real request.
-    /// Also right after another app used the model (Lint's API port): its prompt replaced Lint's in
-    /// the model's cache, and putting Lint's back now overlaps that with typing instead of the check.
     func warmUpIfIdle() {
-        let othersUsedTheModel = llm.localModel?.gate?.externalRanSinceLastLint == true
-        guard Date().timeIntervalSince(lastModelActivity) > 60 || othersUsedTheModel else { return }
+        guard Date().timeIntervalSince(lastModelActivity) > 60 else { return }
         lastModelActivity = Date()
-        Task { [weak self] in
-            guard let self else { return }
+        warmupTask?.cancel()
+        warmupTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
             let mode = self.settings.lastMode
             let tone = self.requestTone(for: mode, app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             let route = await self.resolveRoute(mode: mode, tone: tone)
@@ -261,13 +240,10 @@ final class FloatingPanelViewModel {
                 let request = ChatRequest(
                     model: config.model,
                     // The prompt the next request will start with, so llama-server caches its prefix.
-                    systemPrompt: self.settings.effectiveSystemPrompt(
-                        for: mode, tone: tone, profile: WritingPromptProfile.for(provider: .localLlama)
-                    ),
+                    systemPrompt: self.settings.resolvedPrompt(for: mode, tone: tone, provider: .localLlama).text,
                     userText: "hi",
                     maxTokens: 1,
-                    reasoningEffort: .low,
-                    fastMode: self.settings.fastMode
+                    reasoningEffort: .low
                 )
                 for try await _ in try self.llm.stream(config: config, request: request) {}
             } catch {}
@@ -304,7 +280,7 @@ final class FloatingPanelViewModel {
         observer.suggestionReady(
             ObservedSuggestion(
                 original: key.source, suggestion: prefetchBuffer, tone: key.tone,
-                provider: prefetchProvider.rawValue, model: settings.model, usedMemoryIDs: prefetchUsedMemoryIDs
+                provider: prefetchProvider.rawValue, model: prefetchModel, usedMemoryIDs: prefetchUsedMemoryIDs
             ),
             for: result
         )
@@ -319,7 +295,7 @@ final class FloatingPanelViewModel {
         return observer.opened(
             ObservedSuggestion(
                 original: generated.source, suggestion: generated.text, tone: generated.tone,
-                provider: generated.provider.rawValue, model: settings.model, usedMemoryIDs: generated.usedMemoryIDs
+                provider: generated.provider.rawValue, model: generated.model, usedMemoryIDs: generated.usedMemoryIDs
             ),
             for: captured
         )
@@ -350,7 +326,7 @@ final class FloatingPanelViewModel {
                 if prefetchError == nil, !resultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     generated = prefetchIsSuggestion ? GeneratedSuggestion(
                         source: text, text: resultText, mode: mode, tone: tone, usedMemoryIDs: prefetchUsedMemoryIDs,
-                        provider: prefetchProvider, translationLanguage: prefetchKey?.translationLanguage
+                        provider: prefetchProvider, model: prefetchModel, translationLanguage: prefetchKey?.translationLanguage
                     ) : nil
                     if let gloss = prefetchTranslation, gloss.language == settings.translationLanguage {
                         cancelTranslation()
@@ -480,7 +456,7 @@ final class FloatingPanelViewModel {
         WritingRequestKey(
             source: originalText.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode,
             tone: writingTone(for: originalText), customPrompt: settings.customPrompt,
-            translationLanguage: settings.translationLanguage
+            translationLanguage: settings.translationLanguage, promptRevision: settings.promptRevision
         )
     }
 
@@ -518,6 +494,23 @@ final class FloatingPanelViewModel {
             cancelPrefetch()
         }
         isStreaming = false
+    }
+
+    func cancelForProviderChange() {
+        providerGeneration &+= 1
+        if isStreaming {
+            if generated == nil { resultText = "" }
+            testOutput = ""
+        }
+        cancelStream()
+        cancelPrefetch()
+        liveTask?.cancel()
+        liveTask = nil
+        liveRequested = nil
+        warmupTask?.cancel()
+        warmupTask = nil
+        if isTranslating { clearTranslation() } else { cancelTranslation() }
+        errorMessage = nil
     }
 
     func copyResult() {
@@ -587,7 +580,7 @@ final class FloatingPanelViewModel {
             generatedText: generated?.text,
             finalText: resultText,
             provider: (generated?.provider ?? settings.providerKind).rawValue,
-            model: settings.model,
+            model: generated?.model ?? "",
             usedMemoryIDs: generated?.usedMemoryIDs ?? []
         )
         let config = settings.memoryConfig
@@ -625,22 +618,36 @@ final class FloatingPanelViewModel {
     /// goes to it. When nothing can take the request, a friendly error (with the local AI setup
     /// button only where `WritingEngineRouter.offersLocalAISetup` says so).
     private func prepareEngine(mode: WritingMode? = nil, tone: WritingTone? = nil) async throws -> WritingEngineRoute {
-        let route = await resolveRoute(mode: mode, tone: tone)
-        if case .unavailable(let status) = route {
-            if WritingEngineRouter.offersLocalAISetup(selected: settings.providerKind, apple: status, localAIReady: false) {
-                setupErrorPending = true
+        let generation = providerGeneration
+        do {
+            try checkProviderGeneration(generation)
+            let route = await resolveRoute(mode: mode, tone: tone)
+            try checkProviderGeneration(generation)
+            if case .unavailable(let status) = route {
+                if WritingEngineRouter.offersLocalAISetup(selected: settings.providerKind, apple: status, localAIReady: false) {
+                    setupErrorPending = true
+                }
+                throw AppleIntelligenceError.unavailable(status)
             }
-            throw AppleIntelligenceError.unavailable(status)
+            if route == .appleIntelligence {
+                localAI.releaseForAppleIntelligence()
+            }
+            try await ensureLocalServerIfNeeded(for: route)
+            try checkProviderGeneration(generation)
+            return route
+        } catch {
+            try checkProviderGeneration(generation)
+            throw error
         }
-        if route == .appleIntelligence {
-            localAI.releaseForAppleIntelligence()
-        }
-        try await ensureLocalServerIfNeeded(for: route)
-        return route
+    }
+
+    private func checkProviderGeneration(_ generation: UInt64) throws {
+        try Task.checkCancellation()
+        guard generation == providerGeneration else { throw CancellationError() }
     }
 
     private func ensureLocalServerIfNeeded(for route: WritingEngineRoute) async throws {
-        guard settings.wantsManagedLocalServer(for: route) else { return }
+        guard route == .provider(.localLlama) else { return }
         do {
             try await localAI.ensureServerRunning()
         } catch let error as LocalAIError where error.needsSetup {
@@ -660,8 +667,9 @@ final class FloatingPanelViewModel {
 
     private func runPrefetch(
         for result: TextCaptureService.CaptureResult, key: WritingRequestKey,
-        prompts: PrefetchPrompts
+        prompts: [String: ResolvedWritingPrompt]
     ) async {
+        guard !Task.isCancelled, prefetchKey == key, key.promptRevision == settings.promptRevision else { return }
         if Self.hasNoEnglish(result.text, mode: key.mode, tone: key.tone) {
             prefetchFinished = true
             isPrefetching = false
@@ -676,11 +684,21 @@ final class FloatingPanelViewModel {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, prefetchKey == key, key.promptRevision == settings.promptRevision else { return }
             DiagnosticLog.shared.log("write", "no engine \(DiagnosticLog.describe(error))")
-            errorMessage = error.localizedDescription
+            prefetchError = error.localizedDescription
+            prefetchFinished = true
+            isPrefetching = false
+            isPrefetchReady = false
+            if prefetchAttachedToUI {
+                errorMessage = prefetchError
+                isStreaming = false
+            }
+            onPrefetchStateChange?()
             return
         }
         let source = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Task.isCancelled, prefetchKey == key, key.promptRevision == settings.promptRevision else { return }
         guard !source.isEmpty else {
             prefetchFinished = true
             isPrefetching = false
@@ -697,9 +715,11 @@ final class FloatingPanelViewModel {
             let config = try settings.runtimeConfig(for: kind)
             Self.logWriteStart(config, mode: key.mode, tone: key.tone, characters: source.count, background: true)
             prefetchProvider = kind
+            prefetchModel = config.model
             let onDevice = route == .appleIntelligence
-            let profile = WritingPromptProfile.for(provider: kind)
-            let basePrompt = prompts.prompt(for: profile)
+            guard let resolved = prompts[kind.rawValue] else { return }
+            let profile = resolved.profile
+            let basePrompt = resolved.baseText(terse: true)
             let personalized = await personalize(
                 basePrompt, for: result.text, mode: key.mode, tone: key.tone, english: profile.isEnglish,
                 translationLanguage: key.translationLanguage
@@ -707,7 +727,7 @@ final class FloatingPanelViewModel {
             // More typing cancels this prefetch; do not send the model a request for stale text.
             if Task.isCancelled { return }
             prefetchUsedMemoryIDs = personalized.usedMemoryIDs
-            if onDevice || Self.guardsLocally(mode: key.mode, tone: key.tone, profile: profile) {
+            if onDevice || Self.guardsLocally(mode: key.mode, tone: key.tone, prompt: resolved, source: result.text) {
                 let written = try await writeGuarded(
                     onDevice: onDevice, config: config, systemPrompt: personalized.systemPrompt, source: result.text,
                     mode: key.mode, tone: key.tone, reasoningEffort: .low
@@ -723,13 +743,12 @@ final class FloatingPanelViewModel {
             } else {
                 let request = ChatRequest(
                     model: config.model,
-                    systemPrompt: profile.isEnglish
+                    systemPrompt: resolved.needsLanguageHint
                         ? WritingPromptComposer.withLanguageLine(personalized.systemPrompt, for: result.text, mode: key.mode, tone: key.tone)
                         : personalized.systemPrompt,
                     userText: result.text,
                     reasoningEffort: .low,
-                    temperature: Self.rewriteTemperature(for: config.kind),
-                    fastMode: settings.fastMode
+                    temperature: Self.rewriteTemperature(for: config.kind)
                 )
                 let stream = try llm.stream(config: config, request: request)
                 for try await event in stream {
@@ -747,7 +766,7 @@ final class FloatingPanelViewModel {
                     }
                 }
             }
-            if Task.isCancelled { return }
+            if Task.isCancelled || prefetchKey != key || key.promptRevision != settings.promptRevision { return }
             Self.logWriteDone(characters: prefetchBuffer.count, outcome: outcome, since: started)
             prefetchFinished = true
             lastModelActivity = Date()
@@ -761,7 +780,7 @@ final class FloatingPanelViewModel {
                 if errorMessage == nil {
                     generated = prefetchIsSuggestion ? GeneratedSuggestion(
                         source: result.text, text: prefetchBuffer, mode: key.mode, tone: key.tone,
-                        usedMemoryIDs: personalized.usedMemoryIDs, provider: kind,
+                        usedMemoryIDs: personalized.usedMemoryIDs, provider: kind, model: config.model,
                         translationLanguage: key.translationLanguage
                     ) : nil
                     scheduleTranslationOfResult()
@@ -773,7 +792,7 @@ final class FloatingPanelViewModel {
         } catch is CancellationError {
             return
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled || prefetchKey != key || key.promptRevision != settings.promptRevision { return }
             DiagnosticLog.shared.log("write", "failed \(DiagnosticLog.describe(error))")
             prefetchError = error.localizedDescription
             // What streamed in before the error is a cut-off answer, not a suggestion.
@@ -792,8 +811,10 @@ final class FloatingPanelViewModel {
 
     /// Lint's own model takes the guarded path only where `WritingGuardPolicy.guardsLocalModel` says
     /// so; with the English prompts only, which are the ones the guard was measured with.
-    private static func guardsLocally(mode: WritingMode, tone: WritingTone, profile: WritingPromptProfile) -> Bool {
-        profile == .english(.localModel) && WritingGuardPolicy.guardsLocalModel(mode: mode, tone: tone)
+    private static func guardsLocally(mode: WritingMode, tone: WritingTone, prompt: ResolvedWritingPrompt, source: String) -> Bool {
+        prompt.profile == .english(.localModel) && WritingGuardPolicy.guardsLocalModel(
+            mode: mode, tone: tone, source: prompt.isOverride ? "" : source
+        )
     }
 
     /// The guarded path: every answer is checked, a failed one is retried once, and a proofread that
@@ -819,7 +840,7 @@ final class FloatingPanelViewModel {
                 : ChatRequest(
                     model: config.model, systemPrompt: prompt, userText: text,
                     maxTokens: WritingPipeline.responseTokenLimit(for: text), reasoningEffort: reasoningEffort,
-                    temperature: Self.rewriteTemperature(for: config.kind), fastMode: settings.fastMode
+                    temperature: Self.rewriteTemperature(for: config.kind)
                 )
             var answer = ""
             for try await event in try llm.stream(config: config, request: request) {
@@ -992,8 +1013,7 @@ final class FloatingPanelViewModel {
             """
     }
 
-    /// Lint's local model only — a cloud provider would pay for a second request per typing pause,
-    /// and Apple Intelligence gets no request for a suggestion the user may never open.
+    /// Only prefetch the gloss with Lint’s local model, for a suggestion the user may never open.
     private func startPrefetchTranslation(route: WritingEngineRoute) {
         guard settings.wantsManagedLocalServer(for: route) else { return }
         let source = prefetchBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1007,8 +1027,7 @@ final class FloatingPanelViewModel {
                     systemPrompt: Self.glossPrompt(for: .localLlama, into: language),
                     userText: source,
                     maxTokens: 512,
-                    reasoningEffort: .low,
-                    fastMode: true
+                    reasoningEffort: .low
                 )
                 var out = ""
                 for try await event in try self.llm.stream(config: config, request: request) {
@@ -1023,19 +1042,20 @@ final class FloatingPanelViewModel {
 
     /// `keepingShown`: the gloss on screen stays until the new one is complete, instead of being
     /// cleared and rewritten as it streams (no flicker, and no half gloss left by a cancel).
-    /// `freeEnginesOnly`: only Lint's local model and Apple Intelligence are asked. Another engine
-    /// would pay for a request at every pause in typing; its gloss goes until the edit ends.
     private func translateResult(
         _ source: String, into language: TranslationLanguage, keepingShown: Bool = false, freeEnginesOnly: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
+        let generation = providerGeneration
         isTranslating = true
         translationLanguage = language
         if !keepingShown {
             translationText = ""
         }
-        defer { isTranslating = false }
+        defer { if generation == providerGeneration { isTranslating = false } }
         do {
             let route = try await prepareEngine()
+            guard !Task.isCancelled, generation == providerGeneration else { return }
             guard let kind = route.providerKind else { return }
             if freeEnginesOnly, kind != .localLlama, kind != .appleIntelligence {
                 // The gloss on screen is of the text before this edit.
@@ -1051,7 +1071,6 @@ final class FloatingPanelViewModel {
                 userText: source,
                 maxTokens: 512,
                 reasoningEffort: .low,
-                fastMode: true,
                 transformsUserText: onDevice
             )
             let stream = try llm.stream(config: config, request: request)
@@ -1073,6 +1092,7 @@ final class FloatingPanelViewModel {
             return
         } catch {
             // Soft-fail: gloss is optional; keep the suggestion usable.
+            if Task.isCancelled { return }
             if translationText.isEmpty {
                 translationText = ""
             }
@@ -1088,6 +1108,8 @@ final class FloatingPanelViewModel {
     /// to arrive, and no gloss is fetched, which only the bubble shows and which would keep the single
     /// model slot from the next request.
     private func runStream(forceLowReasoning: Bool = false, live: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        let revision = settings.promptRevision
         // Set before anything is awaited, so a pause in typing meanwhile does not ask again.
         liveRequested = panelRequestKey
         if Self.hasNoEnglish(originalText, mode: mode, tone: writingTone(for: originalText)) {
@@ -1101,10 +1123,12 @@ final class FloatingPanelViewModel {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, revision == settings.promptRevision else { return }
             DiagnosticLog.shared.log("write", "no engine \(DiagnosticLog.describe(error))")
             errorMessage = error.localizedDescription
             return
         }
+        guard !Task.isCancelled, revision == settings.promptRevision else { return }
         let source = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else {
             errorMessage = String(localized: "沒有原文可送出。")
@@ -1130,33 +1154,26 @@ final class FloatingPanelViewModel {
         defer { if tickets.isCurrent(ticket) { isStreaming = false } }
         var usedMemoryIDs: [UUID] = []
         var isSuggestion = true
+        let model: String
         guard let kind = route.providerKind else { return }
         let started = ContinuousClock.now
         var outcome = "streamed"
         do {
             let config = try settings.runtimeConfig(for: kind)
+            model = config.model
             Self.logWriteStart(config, mode: generationMode, tone: generationTone, characters: source.count, background: false)
             let onDevice = route == .appleIntelligence
-            let profile = WritingPromptProfile.for(provider: kind)
+            let resolved = settings.resolvedPrompt(for: generationMode, tone: generationTone, provider: kind)
+            let profile = resolved.profile
             let effort: ReasoningEffort = forceLowReasoning ? .low : settings.reasoningEffort
-            let systemPrompt: String
-            if profile.isEnglish {
-                // The English prompts already ask for the bare text.
-                systemPrompt = settings.effectiveSystemPrompt(for: generationMode, tone: generationTone, profile: profile)
-            } else if forceLowReasoning {
-                systemPrompt = Self.terseSystemPrompt(
-                    settings.effectiveSystemPrompt(for: generationMode, tone: generationTone)
-                )
-            } else {
-                systemPrompt = settings.effectiveSystemPrompt(for: generationMode, tone: generationTone)
-            }
+            let systemPrompt = resolved.baseText(terse: forceLowReasoning)
             let personalized = await personalize(
                 systemPrompt, for: generationSource, mode: generationMode, tone: generationTone, english: profile.isEnglish,
                 translationLanguage: generationLanguage
             )
             if Task.isCancelled { return }
             usedMemoryIDs = personalized.usedMemoryIDs
-            if onDevice || Self.guardsLocally(mode: generationMode, tone: generationTone, profile: profile) {
+            if onDevice || Self.guardsLocally(mode: generationMode, tone: generationTone, prompt: resolved, source: generationSource) {
                 let written = try await writeGuarded(
                     onDevice: onDevice, config: config, systemPrompt: personalized.systemPrompt, source: generationSource,
                     mode: generationMode, tone: generationTone, reasoningEffort: effort
@@ -1172,13 +1189,12 @@ final class FloatingPanelViewModel {
             } else {
                 let request = ChatRequest(
                     model: config.model,
-                    systemPrompt: profile.isEnglish
+                    systemPrompt: resolved.needsLanguageHint
                         ? WritingPromptComposer.withLanguageLine(personalized.systemPrompt, for: generationSource, mode: generationMode, tone: generationTone)
                         : personalized.systemPrompt,
                     userText: generationSource,
                     reasoningEffort: effort,
-                    temperature: Self.rewriteTemperature(for: config.kind),
-                    fastMode: settings.fastMode
+                    temperature: Self.rewriteTemperature(for: config.kind)
                 )
                 let stream = try llm.stream(config: config, request: request)
                 for try await event in stream {
@@ -1214,7 +1230,7 @@ final class FloatingPanelViewModel {
             if isSuggestion {
                 generated = GeneratedSuggestion(
                     source: generationSource, text: resultText, mode: generationMode, tone: generationTone,
-                    usedMemoryIDs: usedMemoryIDs, provider: kind, translationLanguage: generationLanguage
+                    usedMemoryIDs: usedMemoryIDs, provider: kind, model: model, translationLanguage: generationLanguage
                 )
             }
             if !live { scheduleTranslationOfResult() }
@@ -1222,6 +1238,7 @@ final class FloatingPanelViewModel {
     }
 
     private func runTestConnection() async {
+        let generation = providerGeneration
         let route: WritingEngineRoute
         do {
             route = try await prepareEngine()
@@ -1235,7 +1252,7 @@ final class FloatingPanelViewModel {
         errorMessage = nil
         lastUsage = nil
         isStreaming = true
-        defer { isStreaming = false }
+        defer { if generation == providerGeneration { isStreaming = false } }
         do {
             guard let kind = route.providerKind else { return }
             let config = try settings.runtimeConfig(for: kind)
@@ -1244,8 +1261,7 @@ final class FloatingPanelViewModel {
                 systemPrompt: "Reply with the single word pong. No other text.",
                 userText: "ping",
                 maxTokens: 64,
-                reasoningEffort: settings.reasoningEffort,
-                fastMode: settings.fastMode
+                reasoningEffort: settings.reasoningEffort
             )
             let stream = try llm.stream(config: config, request: request)
             for try await event in stream {
@@ -1257,10 +1273,12 @@ final class FloatingPanelViewModel {
                     lastUsage = usage
                 }
             }
+            try checkProviderGeneration(generation)
             if testOutput.isEmpty {
                 errorMessage = String(localized: "連線成功但沒有收到正文（可能全是 reasoning）。")
             }
         } catch {
+            guard !Task.isCancelled, generation == providerGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }

@@ -39,21 +39,10 @@ asked: `package-app.sh` wipes `dist/Lint.app` and `release.sh` without `LINT_REL
 
 ## Local model access (do not weaken)
 
-- llama-server and Lint's API port (`Sources/LintCore/LocalAPI`) bind to `127.0.0.1` only, never another address.
-- llama-server always takes a key: `--api-key-file /dev/stdin`, fed a random key made once per Lint process
-  (`LocalLlamaServerManager.serverKey`). Keys never go into arguments, the diagnostic log, Settings text, release
-  state or tests' fixtures; `LocalAPIKey` prints as redacted. `splitArguments` drops `--host`, `--api-key*` and
-  `--cors-*` from the extra arguments, and `LlamaServerEnvironment` drops `LLAMA_API_KEY` and `LLAMA_ARG_*`.
-- The API port never shares llama-server's port: `stop(port:)` kills every listener there, Lint included.
-- Other apps' keys (`LocalAPIKeyring`) are values in the Keychain only. The list in UserDefaults holds IDs, names,
-  dates and Keychain accounts, never a key, and the diagnostic log names a key only by `shortID`. A web origin gets in
-  only from the allowed list (there is no allow-any switch, by the user's decision); browser-extension origins
-  (`chrome-extension`, `moz-extension`, `safari-web-extension`) only with **Allow browser extensions**, off by default;
-  Origin `null` and other schemes never.
-- Every Lint request to its local model goes through `ModelPriorityGate` (`OpenAICompatibleProvider` for
-  `.localLlama`); Lint's side never waits. External requests are interrupted when Lint starts one.
-- The proxy forwards only `/v1/chat/completions`, `/v1/completions` and `/v1/models`, checks Host, Origin (allow
-  list) and the key before reading the body, and logs no body, key or origin.
+- Lint supports Apple Intelligence and its managed llama-server. The latter binds only to `127.0.0.1`.
+- Use `--api-key-file /dev/stdin` with `LocalLlamaServerManager.serverKey`, a random key made once per Lint process. Keep it out of arguments, logs, Settings, release state and tests’ fixtures. `LocalServerKey` prints as redacted.
+- `splitArguments` drops host, port, key and CORS overrides. `LlamaServerEnvironment` drops `LLAMA_API_KEY` and `LLAMA_ARG_*`.
+- Confirm the listener belongs to the child Lint started before sending a key or input. Refuse occupied ports and stop only owned children. The private HTTP client disables proxies and redirects.
 
 ## Two separate concepts: development and formal release
 
@@ -124,3 +113,7 @@ Entry points:
   models, it left 22 of 86 errors against Gemma 4 E4B's 4, and it changed meanings. Not added to the app. Read
   [docs/GEC-T5-EVALUATION.md](docs/GEC-T5-EVALUATION.md) before proposing a GEC or T5-style model again; its
   evaluation engine (`LINT_EVAL_ENGINE=gec`) is kept for measuring one.
+- **Qwen2.5 7B / 1.5B and Qwen3-4B-Instruct-2507 for Proofread**, 2026-09-29: 6–8, 15–17 and 9 of 86 errors left
+  against Gemma 4 E4B's 3, and all three translate mixed Chinese-English text into English instead of leaving
+  the Chinese alone. Not added to the app. Read [docs/QWEN25-EVALUATION.md](docs/QWEN25-EVALUATION.md) before
+  proposing a Qwen model again; a Qwen-specific prompt for mixed text was not tried.

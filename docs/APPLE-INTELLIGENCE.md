@@ -45,8 +45,8 @@ do is unchanged and not covered by this statement.
 - **Sessions:** one new `LanguageModelSession` per request, released when it answers; no transcript
   is carried between texts.
 - **Guardrails:** proofreading, translation and tone rewrites use
-  `permissiveContentTransformations` (the user's own text can quote anything). A custom prompt, the
-  connection test and anything else keep the default guardrails. Responses are plain `String`; no
+  `permissiveContentTransformations` (the user's own text can quote anything). Custom mode (the
+  user's own task), the connection test and anything else keep the default guardrails. Responses are plain `String`; no
   `@Generable`.
 - **Prompts:** `WritingPromptProfile.english` (`EnglishWritingPrompts`, version `english-11`, see the
   third and fourth rounds below; the same prompts go to Lint's local model, with their own layout
@@ -56,8 +56,9 @@ do is unchanged and not covered by this statement.
   examples whose error types the fixtures do not contain. Lint edits English only: nothing asks for
   Chinese to be corrected, and every proofread piece gets one line naming the language of the text,
   which for Chinese-English text says to change only the English. A proofread of text with no English
-  letter in it (URLs and paths aside) is not sent to any engine. A user's own prompt override is used
-  as is.
+  letter in it (URLs and paths aside) is not sent to any engine. A user's own override of a task's
+  prompt replaces the built-in one as is, and the request still gets the checks, splitting and retry
+  below; only Custom mode does not (sixth round).
 - **Checks** (`WritingOutputGuard`, `WritingPipeline`, on-device path only; the Gemma path is
   unchanged): protected literals (URLs, email addresses, code spans, paths, identifiers, numbers,
   IPv4, and in a preserve proofread all-capital acronyms such as PR or CI) must survive; straight
@@ -66,11 +67,12 @@ do is unchanged and not covered by this statement.
   preserve proofread may change at most 50% of the tokens of an 8–400-token text and must keep its
   lines and list markers; the answer must not repeat Lint's instructions. One retry with the problem
   spelled out; if that fails too, a proofread keeps the source (with a note) and a translation shows
-  the better attempt, flagged. Never more than two requests per piece. Custom prompts are not checked.
+  the better attempt, flagged. Never more than two requests per piece. Custom mode is not checked.
 - **Context:** the budget comes from `SystemLanguageModel.contextSize`. Longer text is split
   deterministically between paragraphs, then lines, sentences and words (lossless: the pieces join
   back to the exact text); a piece the model still rejects (`contextSizeExceeded`) is split again, at
-  most twice. Custom prompts are sent whole.
+  most twice. Custom mode is sent whole: it fails with `contextSizeExceeded` from about 3,000 tokens
+  (sixth round).
 - **Prewarm:** not used. `LanguageModelSession.prewarm()` gave no measurable benefit (below).
 - **Cancellation:** a new selection, a new request, closing the panel or Cancel cancels the task;
   the provider cancels its framework call, and a request ticket (`WritingRequestTickets`) keeps a
@@ -297,6 +299,117 @@ picks them.
 English reminders remove Apple's failure outright; Gemma, which never drifted with Chinese ones,
 leaves one to three more errors with English ones. English is used for both: no Chinese goes into an English prompt,
 and the reminders are only there for a user with memory on and habits remembered.
+
+## Sixth round (2026-09-30): prompt overrides, long texts, Custom mode and dreaming
+
+The question: does everything that depends on the user's own wording or on memory still work when the
+engine is Apple Intelligence? Same Mac as above (M1 Pro, 16 GB, macOS 27.0 build 26A428, AFM 3 Core,
+context 4096), Lint 0.6.1 source, prompt `english-11`, guard on. Apple samples greedily: the control
+run was repeated and gave identical counts.
+
+The harness has no option for a prompt override. These runs used a scratch test, not kept in the
+repository, that calls `WritingPipeline.run` the way `FloatingPanelViewModel.writeOnDevice` does, with
+the override as the system prompt and memory off. It was not driven through Settings or the panel.
+
+Two things are called "custom" and behave differently. An **override** replaces the built-in prompt of
+one task and tone (Settings, Prompt). **Custom mode** is the user's own task. Only Custom mode skips
+the checks, the splitting and the permissive guardrails (`WritingGuardPolicy.for(mode:tone:)` is nil
+for `.custom` only); an override goes through all of them.
+
+### An override of Proofread / Preserve
+
+83 proofread/preserve cases: 86 `mustFix` pieces, 19 already-correct texts. The basis differs from the
+earlier rounds (92 pieces over all tasks, 17 correct texts), so compare with the control row, not with
+the tables above.
+
+| Override | Errors left (of 86) | Correct texts changed (of 19) | Literals lost | Accepted / retried / source kept | Median latency |
+|---|---|---|---|---|---|
+| None (control, `english-11`) | 18 | 2 | 3 | 77 / 3 / 3 | 0.95 s |
+| Minimal English, 118 characters | 17 | **5** | 2 | 76 / 1 / 6 | 0.61 s |
+| Chinese, 62 characters | 21 | 2 | 1 | 78 / 1 / 4 | 0.74 s |
+| Lint's Gemma prompt, 1,876 characters | **14** | 2 | 3 | 77 / 4 / 2 | 1.04 s |
+| Conflicting: "also make it more concise and professional" | 13 | **14** | 1 | 52 / **25** / 6 | 0.65 s |
+| Long, 5,756 characters (about 1,577 tokens) | 20 | 4 | 2 | 74 / 6 / 3 | **2.10 s** (p90 3.94 s) |
+
+- No request failed, and no run had a language failure, a Simplified character or a mainland term.
+- A minimal prompt loses what the built-in one says about correct text: 5 of 19 changed (casual text
+  capitalized, `Best,` reworded to `Best regards,` in one email). It also lost a guard-friendly habit:
+  6 answers fell back to the source, three of them (`keep-file-01`, `keep-shell-01`, `keep-ident-01`)
+  because the model wrapped a path, a command or an identifier in backticks the text did not have; the
+  guard treats that as made-up content and the fix went with it. The built-in prompt does not do this,
+  and the conflicting override did it in the same three cases.
+- A Chinese prompt works: 3 more errors left, no drift into Chinese.
+- Lint's Gemma prompt as an override left fewer errors than Apple's own (14 against 18) and changed as
+  many correct texts. Only Proofread/Preserve was measured; the layout rule that is worded per model
+  (third round) matters for tone rewrites of emails, which were not.
+- The change limit does not stop a conflicting override. It stopped only rewrites of more than half of a
+  text (6 kept the source, 25 were retried); 14 of the 19 correct texts were rewritten as asked. A
+  rewrite belongs in a tone, not in the Preserve override.
+- A long override costs time (median 2.2 times, p90 2.9 times) and splits long texts into more pieces,
+  but works.
+
+### Long texts, Proofread against Custom mode
+
+Coherent business emails, each paragraph with four planted errors and three literals (a date, an amount,
+a URL), all from one template with different numbers.
+
+| Tokens | Paragraphs | Proofread | Planted errors left | Custom mode |
+|---|---|---|---|---|
+| 684 | 7 | 1 piece, 1 request, 17 s | 7 of 28 | 17 s |
+| 1,570 | 16 | 2 pieces, 3 requests (one retry), 41 s | 32 of 64 | 34 s, whole text |
+| 3,049 | 31 | 3 pieces, 3 requests, 61 s | 62 of 124 | **`contextSizeExceeded`** after 37 s |
+| 4,527 | 46 | 4 pieces, 4 requests, 86 s | 92 of 184 | **`contextSizeExceeded`** after 10 s |
+
+With the 1,577-token override: 684 tokens took 25 s and left 14 of 28; 3,049 tokens took 104 s in 4
+pieces and left 62 of 124.
+
+- Proofread splits and finishes at every size, and every URL survived. About half of the planted errors
+  were left in the longer texts; the template repeats, so this says little about a real document.
+- Custom mode sends the text whole and fails from about 3,000 tokens; it does not split.
+- The check is all or nothing per piece. A first, harsher text glued more than twenty fixtures (code,
+  URLs, Chinese, lists) into one text of 604 to 946 tokens: Proofread returned the source unchanged
+  both times, while Custom mode fixed most of it. One failed literal or layout check sends back the
+  whole piece.
+- Custom mode has no output check. On four short texts (one rude, one with a URL and an email address) it
+  never met the default guardrails, but it wrote typographic apostrophes (`don’t`) and once made a
+  worse fix (`doesn't have any time`).
+- `Please answer to my question.` stays unchanged: Apple's first answer was a numbered list, `1. You
+  should say, "Please answer my question."`, which the check rejected as `structureChanged`, twice. The
+  check did its job, and a learned reminder cannot help there.
+
+### Learning and dreaming with Apple as the engine
+
+On a temporary store, with the HMAC key injected and a clock moved by hand; the real store and the
+Keychain were not touched. `MemoryCoordinator` and the dreaming coordinator take no engine at all: the
+only trace of it is the `provider` string in a feedback event (`appleIntelligence` here). Six verbs
+("discuss about the topic") were edited twice, on day 0 and day 1, plus one spelling fix seen once.
+
+| Day | What ran | State after |
+|---|---|---|
+| 0 | Feedback recorded | 7 short-term memories, usable at once |
+| 1 | Second sighting of each verb | 6 long-term; the spelling fix still short-term |
+| 4 | Dream: remembered 6, new rules 1, covered 6 | Rule `dream:redundant-preposition:grammar:en`, long-term; its six sources covered |
+| 9 | Dream: forgotten 1 | The spelling fix, after its 7-day trial |
+| 209 | Dream: forgotten 6, erased 1 | The six specific memories forgotten, the spelling fix erased, the rule still long-term |
+
+- The rule went into Apple's prompt in English ("This user often puts an unneeded preposition after a
+  verb (such as "discuss about")…"). It made no measurable difference on three verbs it had never seen
+  (`contact with`, `answer to`, `approached to`): Apple fixed two with and without it, and kept the
+  source of the third in both cases (the list answer above). Three sentences are an anecdote, not a
+  measurement.
+- The rule was still long-term after 205 days without a confirmation. Whether that is the intended fade
+  rate was not checked against the design.
+- The existing tests (`swift test --filter "Memory|Dream"`, 389) pass.
+
+### Not covered
+
+The Prompt settings pane, ⌥⌘L, and the Organize Memories button (it calls the same `dream`). The
+maintainer's own overrides and store were not read. A Gemma override on tone rewrites. One run per row:
+there is no spread, but Apple is greedy and the control repeated exactly.
+
+### Open
+
+Custom mode on Apple fails above about 3,000 tokens instead of splitting. Nothing was changed.
 
 ## Re-running after a macOS or Foundation Models update
 

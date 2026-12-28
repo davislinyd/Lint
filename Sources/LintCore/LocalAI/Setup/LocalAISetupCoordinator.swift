@@ -22,6 +22,7 @@ public enum LocalAISetupState: Equatable, Sendable {
     /// Runtime and model are ready; the server is not running.
     case serverStopped
     case serverStarting
+    case serverStopping
     case serverReady
     /// The server could not be started; the message is safe to show.
     case failed(String)
@@ -44,6 +45,12 @@ public final class LocalAISetupCoordinator {
     @ObservationIgnored private var rewriteTask: Task<Void, Never>?
     @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var installGeneration = 0
+    @ObservationIgnored private var serverGeneration: UInt64 = 0
+    @ObservationIgnored private var launchedIdleSeconds: Int?
+    @ObservationIgnored private var sleepRevision: UInt64 = 0
+    @ObservationIgnored private var sleepCheck: Task<Void, Never>?
+    @ObservationIgnored private var stopTask: Task<Void, Never>?
+    public private(set) var managedServerNeeded = true
 
     public private(set) var hasChecked = false
     public private(set) var runtime: LlamaRuntimeStatus = .missing(source: .automatic)
@@ -58,8 +65,6 @@ public final class LocalAISetupCoordinator {
     /// Whether the running server holds its model; kept up to date by `refreshServerActivity()`.
     public private(set) var modelSleep: LocalModelSleepState = .unknown
     public private(set) var isRestarting = false
-    /// The server in use answers without a key: someone else started it without `--api-key`.
-    public private(set) var serverIsUnprotected = false
     public private(set) var serverLogTail = ""
     public private(set) var accessibilityTrusted: Bool
 
@@ -106,6 +111,7 @@ public final class LocalAISetupCoordinator {
         switch serverStatus {
         case .running: return .serverReady
         case .starting: return .serverStarting
+        case .stopping: return .serverStopping
         case .failed(let message): return .failed(message)
         case .stopped: return .serverStopped
         }
@@ -135,6 +141,42 @@ public final class LocalAISetupCoordinator {
 
     // MARK: - Checking
 
+    public func serverStatusChanged(_ status: LocalServerStatus) {
+        serverStatus = status
+        serverLogTail = server.logTail
+        modelSleep = .unknown
+        if case .running = status { scheduleSleepCheck() } else { sleepCheck?.cancel() }
+    }
+
+    /// Also called for warm-up and prefetch. Reading /props must not extend the idle deadline.
+    public func inferenceStarted() {
+        guard case .running = serverStatus else { return }
+        if modelSleep == .asleep { modelSleep = .waking }
+        scheduleSleepCheck()
+    }
+
+    private func scheduleSleepCheck() {
+        sleepRevision &+= 1
+        sleepCheck?.cancel()
+        let idle = launchedIdleSeconds ?? configuration.idleSleepSeconds
+        guard idle > 0 || modelSleep == .waking else { return }
+        let deadline = ContinuousClock.now + .seconds(Double(idle) + 1)
+        sleepCheck = Task { [weak self] in
+            while self?.modelSleep == .waking {
+                guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+                await self?.refreshServerActivity()
+            }
+            // Generation can end later than the request started. Recheck only after the
+            // earliest possible sleep, and stop when the model sleeps or lacks /props.
+            guard idle > 0, (try? await Task.sleep(until: deadline, clock: .continuous)) != nil else { return }
+            while !Task.isCancelled {
+                await self?.refreshServerActivity()
+                guard self?.modelSleep == .awake else { return }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
     /// Looks at the runtime, the model and the server again. Cheap; never downloads or starts anything.
     public func refresh() async {
         let configuration = self.configuration
@@ -156,7 +198,6 @@ public final class LocalAISetupCoordinator {
         }.map(\.id))
         await server.refreshStatus(port: configuration.port)
         serverStatus = server.status
-        serverIsUnprotected = server.isUnprotected
         serverLogTail = server.logTail
         hasChecked = true
     }
@@ -167,9 +208,12 @@ public final class LocalAISetupCoordinator {
         let port = configuration.port
         await server.refreshStatus(port: port)
         serverStatus = server.status
-        serverIsUnprotected = server.isUnprotected
         if case .running = serverStatus {
-            modelSleep = modelSleep.updated(isSleeping: await server.isSleeping(port: port))
+            let revision = sleepRevision
+            let status = serverStatus
+            let sleeping = await server.isSleeping(port: port)
+            guard !Task.isCancelled, revision == sleepRevision, serverStatus == status, port == configuration.port else { return }
+            modelSleep = modelSleep.updated(isSleeping: sleeping)
         } else {
             modelSleep = .unknown
         }
@@ -218,7 +262,7 @@ public final class LocalAISetupCoordinator {
         } else {
             DiagnosticLog.shared.log("model", "download ended \(final)")
         }
-        if case .installed = final, configuration.autoStart, state == .serverStopped {
+        if case .installed = final, managedServerNeeded, configuration.autoStart, state == .serverStopped {
             try? await startServer() // a failure is reflected in `state`
         }
     }
@@ -227,13 +271,17 @@ public final class LocalAISetupCoordinator {
     /// model, so it is stopped; nothing is deleted and a model that is already installed is never
     /// downloaded again. The new model starts when it is ready and auto-start is on.
     public func managedModelChanged() async {
+        let generation = serverGeneration
         cancelInstall()
         await installTask?.value
+        guard managedServerNeeded, generation == serverGeneration else { return }
         // How the last download ended (a failure too) was about the other model.
         downloadState = .idle
         server.stopIfStartedByUs()
+        _ = try? await server.waitForManagedStop(timeout: .seconds(5))
+        guard managedServerNeeded, generation == serverGeneration else { return }
         await refresh()
-        if configuration.autoStart, state == .serverStopped {
+        if managedServerNeeded, generation == serverGeneration, configuration.autoStart, state == .serverStopped {
             try? await startServer() // a failure is reflected in `state`
         }
     }
@@ -243,14 +291,16 @@ public final class LocalAISetupCoordinator {
     /// auto-start is on. One that is not installed is downloaded (the user agreed to its size first),
     /// and started when it is in, as after any download.
     public func useManagedModel(changed: Bool) async {
+        let generation = serverGeneration
         if changed {
             await managedModelChanged()
         } else {
             await refresh()
-            if configuration.autoStart, state == .serverStopped {
+            if managedServerNeeded, generation == serverGeneration, configuration.autoStart, state == .serverStopped {
                 try? await startServer() // a failure is reflected in `state`
             }
         }
+        guard managedServerNeeded, generation == serverGeneration else { return }
         switch model {
         case .notInstalled, .invalid: installModel()
         case .installed: break
@@ -266,11 +316,15 @@ public final class LocalAISetupCoordinator {
 
     /// Deletes the managed model and any unfinished download of it.
     public func removeModel() async {
+        let descriptor = configuration.managedModel
         cancelInstall()
         await installTask?.value
-        server.stopIfStartedByUs()
+        // A rewrite can still be replacing shards in the installation directory.
+        await rewriteTask?.value
+        guard descriptor == configuration.managedModel else { return }
+        stopManagedServer()
         do {
-            try models.remove(configuration.managedModel)
+            try models.remove(descriptor)
         } catch {
             downloadState = .failed(.filesystem(error.localizedDescription))
         }
@@ -283,41 +337,46 @@ public final class LocalAISetupCoordinator {
     /// Makes sure the server answers, starting it if allowed. This is what a request calls: when local
     /// AI is not set up it throws a `LocalAIError` with a friendly message, never a connection error.
     public func ensureServerRunning() async throws {
+        let generation = serverGeneration
+        try checkServerDemand(generation)
+        let stopped = try await server.waitForManagedStop(timeout: .seconds(5))
+        try checkServerDemand(generation)
+        guard stopped else { throw LocalAIError.serverStopping }
         let configuration = self.configuration
-        if await server.isHealthy(port: configuration.port) {
+        let ready = await server.isReadyForInference(port: configuration.port)
+        try checkServerDemand(generation)
+        if ready {
             if case .running = serverStatus {} else {
                 await server.refreshStatus(port: configuration.port)
+                try checkServerDemand(generation)
                 serverStatus = server.status
-                serverIsUnprotected = server.isUnprotected
             }
             return
         }
         // A cancelled task's health check fails without asking the server: that says nothing about it.
         try Task.checkCancellation()
         guard configuration.autoStart else { throw LocalAIError.serverNotRunning(port: configuration.port) }
-        try await launch(configuration)
+        try await launch(configuration, generation: generation)
     }
 
     public func startServer() async throws {
-        try await launch(configuration)
+        try await launch(configuration, generation: serverGeneration)
     }
 
     public func restartServer() async throws {
+        try checkServerDemand(serverGeneration)
+        stopManagedServer()
+        let generation = serverGeneration
+        try checkServerDemand(generation)
         isRestarting = true
-        defer { isRestarting = false }
+        defer { if generation == serverGeneration { isRestarting = false } }
         let configuration = self.configuration
-        server.stop(port: configuration.port)
-        // Wait for the port to free up before starting again. A server that is quitting may still
-        // answer with a 401 or a 503, and then the port is not free yet.
-        for _ in 0..<30 {
-            if await server.probe(port: configuration.port) == .unreachable { break }
-            try? await Task.sleep(for: settleDelay / 2)
-        }
-        try await launch(configuration)
+        try await launch(configuration, generation: generation)
     }
 
     @discardableResult
     public func stopServer() async -> String {
+        serverGeneration &+= 1
         let message = server.stop(port: configuration.port)
         // Give the process a moment to release the port.
         try? await Task.sleep(for: settleDelay)
@@ -325,25 +384,53 @@ public final class LocalAISetupCoordinator {
         return message
     }
 
-    /// Apple Intelligence is taking the requests, so a llama-server Lint started only holds memory the
-    /// system model may need. Seen once on a 16 GB Mac under memory pressure: while Lint's llama-server
-    /// held Gemma 4 E4B, Apple's model reported a context size of 0 and failed every request, and it
-    /// recovered about a minute after llama-server released the model. A second attempt with the
-    /// model resident did not fail, so that is not proven to be the cause; the memory is freed either
-    /// way. A server Lint did not start is left alone.
+    /// Explicit non-local sources suppress every automatic launch, including a completed download.
+    /// Automatic stays enabled because individual requests may still need the local fallback.
+    public func setManagedServerNeeded(_ needed: Bool) {
+        guard managedServerNeeded != needed else { return }
+        managedServerNeeded = needed
+        serverGeneration &+= 1
+        if !needed { stopManagedServer() }
+    }
+
+    /// Automatic may release the local process for one Apple request without disabling fallback.
     public func releaseForAppleIntelligence() {
-        guard case .running(_, managedByLint: true) = serverStatus else { return }
-        DiagnosticLog.shared.log("server", "stopping Lint's server for Apple Intelligence")
+        stopManagedServer()
+    }
+
+    /// Stops only the owned process, including one still loading. Timeout keeps it visibly stopping.
+    public func stopManagedServer() {
+        serverGeneration &+= 1
+        isRestarting = false
         server.stopIfStartedByUs()
         serverStatus = server.status
+        modelSleep = .unknown
+        guard serverStatus == .stopping else { return }
+        stopTask?.cancel()
+        stopTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let stopped = try await self.server.waitForManagedStop(timeout: .seconds(5))
+                self.serverStatus = self.server.status
+                if !stopped { DiagnosticLog.shared.log("server", "owned process still stopping after 5 seconds") }
+            } catch is CancellationError {
+            } catch {
+                DiagnosticLog.shared.log("server", "stop wait failed \(DiagnosticLog.describe(error))")
+            }
+        }
     }
 
-    /// Called when the app quits.
-    public func stopManagedServer() {
-        server.stopIfStartedByUs()
+    private func checkServerDemand(_ generation: UInt64) throws {
+        try Task.checkCancellation()
+        guard managedServerNeeded, generation == serverGeneration else { throw CancellationError() }
     }
 
-    private func launch(_ configuration: LocalAIConfiguration) async throws {
+    private func launch(_ configuration: LocalAIConfiguration, generation: UInt64) async throws {
+        try checkServerDemand(generation)
+        let startGeneration = server.startGeneration
+        let stopped = try await server.waitForManagedStop(timeout: .seconds(5))
+        try checkServerDemand(generation)
+        guard stopped else { throw LocalAIError.serverStopping }
         let status = resolver.resolve(source: configuration.runtimeSource, customPath: configuration.customBinaryPath)
         guard case .ready(let location) = status else {
             throw LocalAIError.runtimeUnavailable(status.userMessage ?? "")
@@ -352,14 +439,17 @@ public final class LocalAISetupCoordinator {
         serverStatus = .starting
         modelSleep = .unknown
         do {
-            try await server.start(plan: configuration.launchPlan(runtime: location, model: reference), port: configuration.port)
+            let plan = configuration.launchPlan(runtime: location, model: reference)
+            launchedIdleSeconds = plan.idleSleepSeconds
+            try await server.start(plan: plan, port: configuration.port, generation: startGeneration)
+            try checkServerDemand(generation)
         } catch {
+            try checkServerDemand(generation)
             serverStatus = server.status
             serverLogTail = server.logTail
             throw error
         }
         serverStatus = server.status
-        serverIsUnprotected = server.isUnprotected
         serverLogTail = server.logTail
         if configuration.modelSource == .managed { rewriteManagedModelInBackground(configuration.managedModel) }
     }

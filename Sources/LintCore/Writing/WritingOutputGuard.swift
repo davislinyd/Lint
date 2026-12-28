@@ -391,11 +391,9 @@ public struct WritingGuardPolicy: Equatable, Sendable {
         }
     }
 
-    /// Whether Lint's own model (the English prompts, no guard otherwise) goes through the guard for
-    /// this task: only the idiomatic tone, whose promise to keep the writer's voice is worth a retry.
-    /// Apple's model is always guarded; other providers never are.
-    public static func guardsLocalModel(mode: WritingMode, tone: WritingTone) -> Bool {
-        mode == .proofread && tone == .idiomatic
+    /// Check idiomatic rewrites for voice changes and mixed proofreading for unwanted translation.
+    public static func guardsLocalModel(mode: WritingMode, tone: WritingTone, source: String = "") -> Bool {
+        mode == .proofread && (tone == .idiomatic || (tone == .preserve && source.unicodeScalars.contains(where: TextScript.isHan)))
     }
 }
 
@@ -439,7 +437,7 @@ public enum WritingOutputGuard {
         }
         // A change of language says it all: the other-language words it dropped or brought in are the
         // same finding, and are not reported a second time.
-        let languageIssue = policy.keepsLanguage ? languageChange(from: source, to: trimmed) : nil
+        let languageIssue = policy.keepsLanguage ? languageChange(from: source, to: trimmed, preserveHan: tone == .preserve) : nil
         var literalKinds = languageIssue == nil ? policy.protectedKinds : policy.protectedKinds.subtracting([.foreignWord])
         // A text in another script that is to keep it (Korean, Thai…) keeps its words in every tone, and
         // an answer that translated them is retried with those words listed. Measured on Gemma 4 E4B: its
@@ -484,7 +482,7 @@ public enum WritingOutputGuard {
     }
 
     /// The answer is in another language than the text, as a whole or in part; nil when it kept it.
-    static func languageChange(from source: String, to output: String) -> WritingIssue? {
+    static func languageChange(from source: String, to output: String, preserveHan: Bool) -> WritingIssue? {
         let from = TextScript.of(source)
         let to = TextScript.of(output)
         let crossed: Bool
@@ -497,7 +495,14 @@ public enum WritingOutputGuard {
         default:
             crossed = false
         }
+        // Partial translation can leave both scripts present and their proportions almost identical.
         if crossed { return .languageChanged(from: from, to: to) }
+        if preserveHan {
+            let original = source.unicodeScalars.lazy.filter(TextScript.isHan)
+            if !original.isEmpty, !original.elementsEqual(output.unicodeScalars.lazy.filter(TextScript.isHan)) {
+                return .languageChanged(from: from, to: to)
+            }
+        }
         // Text with no Chinese in it at all that came back with some: part of it was translated
         // (or given Chinese punctuation), too little to change its script as a whole.
         if !containsCJK(source), containsCJK(output) { return .languageChanged(from: from, to: .mixed) }
@@ -567,7 +572,7 @@ public enum WritingOutputGuard {
             case .missing(let values):
                 lines.append("- These must appear in your answer exactly as written: " + values.joined(separator: ", "))
             case .languageChanged:
-                lines.append("- " + languageInstruction(for: source))
+                lines.append("- " + languageInstruction(for: source, tone: tone))
             case .excessiveChange where tone == .idiomatic:
                 lines.append("- You rewrote too much in your own words. Keep the writer's words: change only errors, the phrases a native speaker would not use, and the order of a tangled sentence; leave the tone and the formality exactly as they are. If nothing needs changing, return the text unchanged.")
             case .excessiveChange:
@@ -609,8 +614,17 @@ public enum WritingOutputGuard {
         }
     }
 
-    static func languageInstruction(for source: String) -> String {
-        switch TextScript.of(source) {
+    static func languageInstruction(for source: String, tone: WritingTone = .preserve) -> String {
+        let script = TextScript.of(source)
+        if tone == .preserve, script == .mixed || script == .han {
+            // Bound the extra context used by the hint. The output check still covers every character.
+            let spans = source.unicodeScalars.split(maxSplits: 12, whereSeparator: { !TextScript.isHan($0) })
+            if spans.count < 12, spans.reduce(0, { $0 + $1.count }) <= 96 {
+                let literals = spans.map(String.init).joined(separator: " | ")
+                return "The text mixes Chinese and English: fix English grammar in place. Never translate. Keep these Chinese fragments verbatim, in order: " + literals
+            }
+        }
+        return switch script {
         case .latin: "The text is in English: answer in English, do not translate it."
         // Lint edits English only; text with no English at all is never sent (`TextScript.hasEnglish`).
         case .han, .mixed: "The text mixes Chinese and English: change only the English; leave the Chinese exactly as written, and do not translate either part."

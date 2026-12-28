@@ -25,7 +25,6 @@ final class LivePanelOutputTests: XCTestCase {
     func testTheSwitchTurnsItOffEvenForAFreeEngine() {
         XCTAssertTrue(LivePanelOutput.isOn(enabled: true, provider: .localLlama))
         XCTAssertFalse(LivePanelOutput.isOn(enabled: false, provider: .localLlama))
-        XCTAssertFalse(LivePanelOutput.isOn(enabled: true, provider: .openai))
     }
 
     func testNewTextIsGeneratedAndTheSameRequestIsNot() {
@@ -52,8 +51,6 @@ final class LivePanelOutputTests: XCTestCase {
 
     func testNothingIsGeneratedWhenOffOrOnAPaidEngine() {
         XCTAssertFalse(shouldGenerate(enabled: false, requested: nil, current: key()))
-        XCTAssertFalse(shouldGenerate(provider: .openai, requested: nil, current: key()))
-        XCTAssertFalse(shouldGenerate(provider: .chatgptAccount, requested: nil, current: key()))
         XCTAssertTrue(shouldGenerate(provider: .automatic, requested: nil, current: key()))
     }
 }

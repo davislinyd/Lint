@@ -47,7 +47,7 @@ What Lint can read, and how to report a vulnerability, is in [SECURITY.md](SECUR
 
 What is inside the app and what is downloaded:
 
-- **Bundled in the official DMG:** a pinned llama.cpp runtime (`llama-server` and its libraries, MIT-licensed, build b11046; its license notices are in the app). It is signed and notarized together with Lint, so nothing executable is downloaded after you install. Runtime updates arrive with Lint updates.
+- **Bundled in the official DMG:** a pinned llama.cpp runtime (`llama-server` and its libraries, MIT-licensed, build b12359 (llama.cpp v1.0.0); its license notices are in the app). It is signed and notarized together with Lint, so nothing executable is downloaded after you install. Runtime updates arrive with Lint updates.
 - **Downloaded after you agree:** the GGUF model. It is not in the DMG. It is checked against a pinned SHA-256 and stored under `~/Library/Application Support/Lint/Models`; you can remove it in Settings → Model. Apart from this download, the default setup uses the network only to check GitHub for Lint updates (see [Updates](#updates)).
 - **Not needed:** Homebrew, Python, CMake, Ollama, or a llama.cpp of your own.
 
@@ -62,23 +62,22 @@ Needs macOS 14+ and Apple's Command Line Tools (`xcode-select --install`; the sc
 
 A source build is signed with your Apple Development identity if you have one, otherwise ad-hoc. It is not the notarized release, and macOS may ask you to allow Accessibility again after a rebuild.
 
-#### Advanced: your own backend
+#### Advanced: custom local models and runtimes
 
-Settings → Model → Advanced lets you point Lint at another `llama-server` (a Homebrew or self-built one), or at a Hugging Face model that `llama-server` downloads itself (`-hf`). You can also choose an OpenAI-compatible endpoint (Ollama, LM Studio, custom) as the model source. None of this is needed for the default setup.
+Settings → Model → Advanced lets you point Lint at another `llama-server` (a Homebrew or self-built one), or at a Hugging Face model that `llama-server` downloads itself (`-hf`). None of this is needed for the default setup.
+
+Choosing Apple Intelligence cancels unfinished writing, translation, prefetch and warm-up work, and normally terminates only the llama-server Lint started, including one still loading. Your original text and completed suggestion are kept. A download you already approved can finish, but it will not start the server while another source is selected. If shutdown takes over five seconds, Lint keeps the process marked as stopping and never force-kills it or launches a replacement alongside it. Switching back to local AI uses the existing auto-start setting; Automatic keeps its local fallback. Servers started by other apps are left alone.
 
 ### Requirements
 
 - macOS 14+
 - To build from source: Apple's Command Line Tools with a Swift 6.1+ toolchain (Xcode also works)
-- An LLM backend: by default nothing extra, since Lint bundles llama.cpp and downloads its own model. Alternatively Apple Intelligence (macOS 26 or later) or an OpenAI-compatible endpoint (default `http://127.0.0.1:8000/v1`, e.g. `llama-server`, Ollama, LM Studio)
+- An LLM backend: by default nothing extra, since Lint bundles llama.cpp and downloads its own model. Alternatively Apple Intelligence (macOS 26 or later)
 
 ### Run
 
 ```sh
-# Optional: store the API key in Keychain (reads the gitignored .env.local)
-# .env.local content: LINT_API_KEY=...
 chmod +x Scripts/*.sh
-./Scripts/seed-keychain.sh
 ./Scripts/run-dev.sh
 ```
 
@@ -93,12 +92,8 @@ Lint's icon (a pen nib with a check mark) appears in the menu bar. Packaging fet
 
 ### Settings
 
-- Model source: Automatic, Apple Intelligence, local llama.cpp (managed by Lint) or an OpenAI-compatible endpoint (Ollama / LM Studio / custom). OpenAI, Anthropic and Google Gemini are listed but greyed out until they have been tested, and the ChatGPT (Plus / Pro login) source is turned off.
-- AI engine: **Automatic**, **Apple Intelligence** or **Lint Local AI**. Apple Intelligence uses the on-device model built into macOS 26 or later (no separate download; Lint uses only the on-device model, never Private Cloud Compute). Automatic uses it when it is available and otherwise Lint's local AI if that is already set up; it never starts a download on its own. Existing settings are kept on upgrade. See [docs/APPLE-INTELLIGENCE.md](docs/APPLE-INTELLIGENCE.md) for how it was evaluated against Gemma.
-- API keys are stored in Keychain (service `app.lint.assistant`)
-- Default endpoint: `http://127.0.0.1:8000/v1`
-- Ollama: `http://127.0.0.1:11434/v1`; LM Studio: `http://127.0.0.1:1234/v1`
-- Local llama.cpp: pick it as the source in Settings → Model. The same page shows the bundled runtime, the model (download / remove / show in Finder) and the server (start / stop / restart, port); Advanced holds the runtime source (automatic or a custom `llama-server`), the model source and extra arguments. The server only listens on `127.0.0.1` and only answers Lint: it is started with a key that Lint makes each time it starts and never shows. Other apps use the model through Lint's API port instead (see below).
+- AI engine: **Automatic**, **Apple Intelligence** or **Lint Local AI**. Apple Intelligence uses the on-device model built into macOS 26 or later (no separate download; Lint uses only the on-device model, never Private Cloud Compute). Automatic uses it when it is available and otherwise Lint's local AI if that is already set up; it never starts a download on its own. Existing on-device settings are kept on upgrade. See [docs/APPLE-INTELLIGENCE.md](docs/APPLE-INTELLIGENCE.md) for how it was evaluated against Gemma.
+- Local llama.cpp: pick it as the source in Settings → Model. The same page shows the bundled runtime, the model (download / remove / show in Finder) and the server (start / stop / restart, port); Advanced holds the runtime source (automatic or a custom `llama-server`), the model source and extra arguments. The server only listens on `127.0.0.1` and only answers Lint: it is started with a key that Lint makes each time it starts and never shows.
 - Menu bar: the first row of Lint's menu shows the local model's state (not loaded, loading, running, idle, restarting or failed; the dot on the icon shows it too). It opens a list to switch models: one that Lint manages, or Apple Intelligence when this Mac has it. A model that is not downloaded yet shows its size and asks first; it then downloads with its progress in that row, and starts when it is in. The same list starts, stops, restarts or rechecks the local server. Further down, the menu shows the CPU and memory Lint and its local model use, counted as Activity Monitor does and updated every second while the menu is open; the model's weights are a mapped file outside that memory, so the size of its model file is listed while it is loaded.
 - Interface language (Settings → General): Follow System, English, Traditional Chinese, Simplified Chinese, Japanese, Korean, Vietnamese, Indonesian, Thai or Portuguese (Brazil). It applies after Lint restarts.
 - Translation language (Settings → General): the language the **Translate** mode and the reference translation under a suggestion use, Traditional Chinese by default, from the same list (English excepted). Lint only translates from English into it; the change applies at once.
@@ -116,7 +111,7 @@ A check only asks the GitHub API for the latest release; none of your text is se
 
 ### Local AI notes
 
-- **Not set up yet:** until Lint's local AI has its model and Lint may read text (Accessibility), opening Settings or pressing ⌥⌘K or ⌥⌘L opens the setup window instead, never a connection error. Its **Use Another Model Source…** link opens Settings, for example to use an OpenAI-compatible endpoint; Apple Intelligence and other model sources never lead back to it. The menu-bar item **Set Up Local AI…** reopens the setup window at any time; **Later** on the first-run screen only stops it from opening by itself at launch.
+- **Not set up yet:** until Lint's local AI has its model and Lint may read text (Accessibility), opening Settings or pressing ⌥⌘K or ⌥⌘L opens the setup window instead, never a connection error. Its **Use Another Model Source…** link opens Settings, for example to use Apple Intelligence; Apple Intelligence as a source never lead back to it. The menu-bar item **Set Up Local AI…** reopens the setup window at any time; **Later** on the first-run screen only stops it from opening by itself at launch.
 - **Downloads are safe to interrupt:** cancel, lose the connection or even quit Lint, and the partial file stays under `~/Library/Application Support/Lint/Downloads`; downloading again continues from where it stopped. A file that fails its size, GGUF-header or SHA-256 check is deleted and never used, and the model only appears under `Models/` once every file has passed, in one step.
 - **Disk space:** before downloading, Lint checks for about 1.2× what is still missing and tells you how much it needs and how much the Mac has.
 - **Slow first start:** loading a 4–5 GB model can take minutes on a Mac that is short of memory. Lint waits up to 10 minutes and, if the server is still loading, leaves it running instead of starting over. If it fails, Settings → Model → Details shows the last lines it printed.
@@ -125,27 +120,13 @@ A check only asks the GitHub API for the latest release; none of your text is se
 - **Tuning and idle release:** Lint passes each managed model its own llama-server arguments (context 8192, q8_0 KV cache, `--reasoning off` for Gemma 4). Every model also gets `--lazy-mode on`: Gemma 4 E4B's per-layer embeddings (2.15 GiB of its 4.8) are read a row per token instead of loaded, so about 2 GB less stays in memory, which also makes a load faster on a Mac short of memory; models without such tensors are unaffected. llama-server's prompt cache in memory is capped at 128 MiB: its default could grow to 8 GiB, was kept while the model slept, and grew by about 80 MB with every proofread of a longer text, none of it used again. The advanced *extra arguments* field starts empty and only overrides the options it names. After 5 minutes without a suggestion (Settings → Model → Memory) llama-server releases the model's memory and reloads it on the next request, which takes a few seconds. A stored copy of an old built-in default argument string is cleared on upgrade; anything you typed is kept.
 - **Upgrading:** a model that is already in the Hugging Face cache (from `llama-server -hf`) keeps being used, so nothing is downloaded twice. The old Homebrew `llama-server` paths in Settings switch to the built-in runtime; a path you chose yourself stays as a custom runtime.
 
-### Use the local model from other apps (optional, off by default)
+### Upgrading from external model sources
 
-Settings → Model → **Other Apps** lets scripts, other apps, browser extensions and your own web pages on this Mac call Lint's local model through an OpenAI-compatible API, while Lint keeps priority. Scripts and apps need only a key; extensions and web pages also need to be let in, as below.
-
-- **Address and keys:** `http://127.0.0.1:8001/v1` (the API port can be changed), with one of the keys listed there, sent as `Authorization: Bearer <key>` or `X-Api-Key: <key>`. Only connections from this Mac are accepted; `Host` must be `127.0.0.1` or `localhost`.
-- **One key per app:** **Add API Key** makes a new key under a name you choose (the app or page you give it to), and **Revoke…** stops one key at once, so only the apps that use it lose access; a request already under way finishes. Every key is kept in the Keychain and can be shown or copied at any time. The key from Lint 0.16.0 is kept and listed as **Default**. The diagnostic log notes which key a request used by the first characters of its ID, never its name or value.
-- **Routes:** `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models` and `GET /health`. Nothing else of llama-server's (such as `/props` or `/slots`) is reachable.
-- **Lint comes first:** the model answers one request at a time. When Lint needs it (a suggestion, a translation, warming up while you type), the request from another app is interrupted at once; if it had not sent anything back yet, Lint sends it again when it is done, so the app only waits longer. A streamed answer that was already under way ends with an error (`preempted_by_lint`). While Lint is using the model, and for 3 seconds after, or while you type, other requests wait (at most 8 waiting, up to 2 minutes each); beyond that they get `503` with `Retry-After`.
-- **Browser extensions:** **Allow browser extensions to use the API** (off) lets extensions in Chrome, Brave, Edge, Firefox and Safari in (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`), with a key; extensions can see the pages you browse, so give a key only to ones you trust.
-- **Your own web pages:** a page can use the API only if its address is in **Allowed websites**: by default pages on this Mac (`http://localhost`, `http://127.0.0.1`, `https://localhost`, any port). For a page on your local network or your own domain, add its `http` or `https` address, such as `http://192.168.1.5:3000`, or `https://*.example.com` for every subdomain of `example.com` (not `example.com` itself). Other websites cannot get in, and neither can a local file (`file://`, which sends `Origin: null`). A page needs a key too. Checked on 2026-10-24 and 2026-10-25: Chrome and Brave let an allowed `https` website reach the API port, and Chrome an `http` page served on the local network; Safari does not let any `https` page connect to an `http` address on this Mac (its mixed-content rule), so in Safari no `https` page can use it.
-- **Only while Lint runs and uses its local model:** with Apple Intelligence or another source, the API answers `503`. Turning it on or off, a new or revoked key, or a change to the websites applies at once; the model is not restarted.
-- **Upgrading from an earlier Lint:** scripts that called `http://127.0.0.1:8000` directly no longer work, since Lint's own llama-server now takes only Lint's key. Use the API port and its key.
-- **AI agents:** [docs/LOCAL-API-AGENT-PROMPT.md](docs/LOCAL-API-AGENT-PROMPT.md) is a prompt to give an AI agent (Claude Code, Codex, Cursor) so it knows how to call the API, wait its turn and handle errors.
-
-```bash
-curl http://127.0.0.1:8001/v1/chat/completions \
-  -H "Authorization: Bearer $LINT_API_KEY" -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello"}]}'
-```
+OpenAI, OpenAI-compatible endpoints (including Ollama, LM Studio and custom URLs), Anthropic, ChatGPT sign-in and Google Gemini are retired. An installation using one of them switches to Automatic. Other Apps and its local API are also retired. Installed models, writing memories and prompts for the remaining sources stay available.
 
 ### Writing modes
+
+Settings → Prompts stores full System Prompt overrides separately for Apple Intelligence and Lint Local AI. Editing a source does not switch models. Automatic uses the settings of its actual engine. Existing overrides are copied to each source once on upgrade, and resetting one source leaves the others intact. Additional instructions for Custom remain shared.
 
 Proofreading and polishing, translation and a custom prompt. Proofreading takes one of five tones: **Preserve Tone** corrects errors and leaves your wording alone; **Idiomatic** (the default) also rewrites English that is correct but not what a native speaker would say, and rebuilds a sentence that is put together wrong (a subject said twice, clauses out of order), while keeping your voice: a question stays a question, contractions or full forms stay as written, slang and emoji stay, and no greeting, hedge or stock phrase is added; **Formal**, **Casual** and **Concise** rewrite it in that style. Translation takes Preserve Tone, Formal, Casual or Concise. Each mode remembers its own tone, and the custom prompt uses none. For example, “Kindly revert back to me at the earliest.” becomes “Please get back to me as soon as possible.” in Idiomatic. Idiomatic, Formal, Casual and Concise also take Chinese or another language: they work out what the text means and write it the way a native English speaker would, always in English, so 「抱歉，這個需求我們這季排不進去，下季再評估看看。」 becomes “Sorry, we can't fit this request into this quarter. Let's reassess it next quarter.” Settings → General decides whether text that mixes English with Chinese or another language in its own script (Japanese, Korean, Thai and so on) is written all in English (the default) or keeps that language and has only its English edited; a language in Latin letters mixed with English, such as Vietnamese or Indonesian, is always written in English. An Idiomatic answer that changes your voice is retried once; one that still only sounds a little different is shown with a note, and one that brings in too many words of its own keeps the original. Words in another language inside English text, such as a Korean file or product name, stay as written. When a result is the text as it is, Lint says so, and after Preserve Tone it offers to try Idiomatic. Read the result before replacing the original: the small local model sometimes rewords text that was already natural, and a style can drift from the original. Apple Intelligence sometimes replies to Chinese text instead of rewriting it, so under Automatic, English written from Chinese or another language uses Lint's local model whenever it is set up. Preserve Tone edits English only: a text without any English, or in another language written in Latin letters, is not sent to the model, and translation goes from English into the translation language.
 
@@ -168,6 +149,8 @@ swift test
 ```
 
 Downloading a model is never done by the tests. `LINT_LIVE_DOWNLOAD=1 swift test --filter LiveModelDownloadTests` additionally downloads a 1.2 MB public file from Hugging Face to check redirects and resume against the real service.
+
+The opt-in [runtime benchmark](Tools/RuntimeBenchmark/README.md) compares pinned llama.cpp and MLX Swift deployments with the same writing fixtures. Its models, measurements and review reports stay under `.build/runtime-study/`; MLX is not an app dependency.
 
 ### License
 
@@ -218,7 +201,7 @@ Lint 能讀到什麼，以及如何回報漏洞，寫在 [SECURITY.md](SECURITY.
 
 App 裡有什麼、之後才下載什麼：
 
-- **官方 DMG 內建：**固定版本的 llama.cpp 執行環境（`llama-server` 與其函式庫，MIT 授權，build b11046；授權文件在 App 內）。它和 Lint 一起簽署並公證，所以安裝之後不會再下載任何可執行檔。執行環境隨 Lint 更新一起更新。
+- **官方 DMG 內建：**固定版本的 llama.cpp 執行環境（`llama-server` 與其函式庫，MIT 授權，build b12359 (llama.cpp v1.0.0)；授權文件在 App 內）。它和 Lint 一起簽署並公證，所以安裝之後不會再下載任何可執行檔。執行環境隨 Lint 更新一起更新。
 - **同意後才下載：**GGUF 模型。它不在 DMG 裡，下載後會以固定的 SHA-256 驗證，存放在 `~/Library/Application Support/Lint/Models`，可在「設定 → 模型」移除。除了這次下載，預設設定只會用網路到 GitHub 檢查 Lint 的更新（見〈更新〉）。
 - **不需要：**Homebrew、Python、CMake、Ollama，或自行安裝的 llama.cpp。
 
@@ -233,23 +216,22 @@ git clone https://github.com/davislinyd/Lint.git && cd Lint    # 或從 GitHub �
 
 原始碼建置會用你的 Apple Development 憑證簽署，沒有的話用 ad-hoc。它不是公證過的正式版，重新建置後 macOS 可能要求再次允許輔助功能。
 
-#### 進階：使用自己的後端
+#### 進階：自訂本機模型及執行環境
 
-「設定 → 模型 → 進階」可以改用另一個 `llama-server`（Homebrew 或自行編譯的版本），或改用由 `llama-server` 自己下載的 Hugging Face 模型（`-hf`）。也可以把 OpenAI 相容端點（Ollama、LM Studio、自訂）當作模型來源。預設設定完全用不到這些。
+「設定 → 模型 → 進階」可以改用另一個 `llama-server`（Homebrew 或自行編譯的版本），或改用由 `llama-server` 自己下載的 Hugging Face 模型（`-hf`）。預設設定完全用不到這些。
+
+切換至 Apple Intelligence 時，Lint 會取消未完成的生成、翻譯、預取與暖機，並正常終止自己啟動的 llama-server，包含仍在載入的行程。原文與已完成建議會保留。已同意的下載可繼續，但其他來源使用期間不會因此啟動 server。停止超過五秒時會維持「停止中」，不強制殺行程，也不另啟動替代行程。切回本機 AI 沿用原本的自動啟動設定；「自動」模式保留本機 fallback。其他程式啟動的 server 不受影響。
 
 ### 需求
 
 - macOS 14+
 - 從原始碼建置：Apple 的 Command Line Tools，含 Swift 6.1+ 工具鏈（裝 Xcode 也可以）
-- LLM 後端：預設不需要額外安裝，Lint 內建 llama.cpp 並自行下載模型。也可以改用 Apple Intelligence（macOS 26 以上）或 OpenAI 相容 API（預設 `http://127.0.0.1:8000/v1`，例如 `llama-server`、Ollama、LM Studio）
+- LLM 後端：預設不需要額外安裝，Lint 內建 llama.cpp 並自行下載模型。也可以改用 Apple Intelligence（macOS 26 以上）
 
 ### 啟動
 
 ```sh
-# 可選：把 API Key 寫進 Keychain（讀取 gitignored 的 .env.local）
-# .env.local 內容：LINT_API_KEY=...
 chmod +x Scripts/*.sh
-./Scripts/seed-keychain.sh
 ./Scripts/run-dev.sh
 ```
 
@@ -264,12 +246,9 @@ chmod +x Scripts/*.sh
 
 ### 設定
 
-- 模型來源：自動、Apple Intelligence、本機 llama.cpp（由 Lint 管理），或 OpenAI 相容端點（Ollama / LM Studio / 自訂）。OpenAI、Anthropic、Google Gemini 會列出，但在測試過之前是灰色、不能選；ChatGPT（Plus／Pro 登入）來源已關閉。
 - AI 引擎：**自動**、**Apple Intelligence** 或 **Lint 本機 AI**。Apple Intelligence 使用 macOS 26 以上內建的裝置端模型（不必另外下載；Lint 只用裝置端模型，從不使用 Private Cloud Compute）。「自動」在 Apple Intelligence 可用時使用它，否則使用已經設定好的 Lint 本機 AI；它不會自己開始下載。升級時保留原有設定。與 Gemma 的比較見 [docs/APPLE-INTELLIGENCE.md](docs/APPLE-INTELLIGENCE.md)。
-- API Key 存在 Keychain（service `app.lint.assistant`）
 - 預設 Endpoint：`http://127.0.0.1:8000/v1`
-- Ollama：`http://127.0.0.1:11434/v1`；LM Studio：`http://127.0.0.1:1234/v1`
-- 本機 llama.cpp：在「設定 → 模型」選擇該來源。同一頁會顯示內建的執行環境、模型（下載／移除／在 Finder 顯示）與服務（啟動／停止／重啟、埠）；「進階」有執行環境來源（自動或自訂 `llama-server`）、模型來源與額外參數。服務只監聽 `127.0.0.1`，而且只回應 Lint：啟動時帶著 Lint 每次開啟時產生、從不顯示的金鑰。其他 app 改用 Lint 的 API 埠（見下文）。
+- 本機 llama.cpp：在「設定 → 模型」選擇該來源。同一頁會顯示內建的執行環境、模型（下載／移除／在 Finder 顯示）與服務（啟動／停止／重啟、埠）；「進階」有執行環境來源（自動或自訂 `llama-server`）、模型來源與額外參數。服務只監聽 `127.0.0.1`，而且只回應 Lint：啟動時帶著 Lint 每次開啟時產生、從不顯示的金鑰。
 - 選單列：Lint 選單的第一行顯示本機模型的狀態（未載入、載入中、運作中、閒置中、重啟中或失敗，圖示上的小圓點也會顯示）。展開它可以切換模型：由 Lint 管理的本機模型，或這台 Mac 可以用的 Apple Intelligence。還沒下載的模型會先列出大小並詢問，同意後才下載，進度就顯示在這一行，下載完成後自動啟動。同一個清單也能啟動、停止、重新啟動或重新檢查本機服務。選單下方會顯示 Lint 與本機模型使用的 CPU 和記憶體，算法與活動監視器相同，選單開著時每秒更新；模型權重是對映的檔案，不在這個記憶體數字裡，所以模型載入時會另外列出模型檔的大小。
 - 介面語言（「設定 → 一般」）：跟隨系統、English、繁體中文、简体中文、日本語、한국어、Tiếng Việt、Bahasa Indonesia、ไทย 或 Português (Brasil)。重新啟動 Lint 後套用。
 - 翻譯語言（「設定 → 一般」）：「翻譯」模式與建議下方的參考譯文使用的語言，預設繁體中文，可選的語言同上（英文除外）。Lint 只把英文翻成這個語言，變更立即生效。
@@ -287,7 +266,7 @@ Lint 會到 GitHub Releases 檢查有沒有較新的正式版：預設每週一�
 
 ### 本機 AI 補充說明
 
-- **尚未設定：**在本機 AI 裝好模型、且 Lint 獲准讀取文字（輔助功能）之前，打開設定或按 ⌥⌘K、⌥⌘L 都會改開設定視窗，不會出現連線錯誤。視窗裡的「使用其他模型來源…」會打開設定，例如改用 OpenAI 相容端點；使用 Apple Intelligence 或其他模型來源時不會被導回。選單列的「設定本機 AI…」可隨時重新開啟設定視窗；首次畫面按「稍後」只是不在啟動時自動彈出。
+- **尚未設定：**在本機 AI 裝好模型、且 Lint 獲准讀取文字（輔助功能）之前，打開設定或按 ⌥⌘K、⌥⌘L 都會改開設定視窗，不會出現連線錯誤。視窗裡的「使用其他模型來源…」會打開設定，例如改用 Apple Intelligence。選單列的「設定本機 AI…」可隨時重新開啟設定視窗；首次畫面按「稍後」只是不在啟動時自動彈出。
 - **下載可以安全中斷：**取消、斷線甚至結束 Lint，已下載的部分都會留在 `~/Library/Application Support/Lint/Downloads`，再次下載會從中斷處接續。大小、GGUF 標頭或 SHA-256 任一項驗證失敗的檔案會被刪除、絕不使用；所有檔案都通過之後，模型才會一次出現在 `Models/`。
 - **磁碟空間：**下載前會檢查是否有「還缺的部分 ×1.2」的可用空間，並告訴你需要多少、這台 Mac 有多少。
 - **第一次啟動較慢：**在記憶體吃緊的 Mac 上，載入 4–5 GB 的模型可能要數分鐘。Lint 最多等 10 分鐘，若伺服器仍在載入，會讓它繼續跑而不是重來。失敗時，「設定 → 模型 → 詳細資訊」會顯示它最後印出的幾行。
@@ -296,27 +275,13 @@ Lint 會到 GitHub Releases 檢查有沒有較新的正式版：預設每週一�
 - **調校與閒置釋放：**Lint 給每個由它管理的模型各自的 llama-server 參數（context 8192、q8_0 KV cache，Gemma 4 另加 `--reasoning off`）。每個模型也都加上 `--lazy-mode on`：Gemma 4 E4B 的逐層嵌入（4.8 GiB 中的 2.15 GiB）改成每個 token 才讀需要的那一列、不整塊載入，常駐記憶體少約 2 GB，記憶體吃緊時載入也比較快；沒有這類張量的模型不受影響。llama-server 放在記憶體裡的 prompt cache 上限設為 128 MiB：預設最多可以長到 8 GiB，模型閒置釋放時也不會清掉，而且每校對一段較長的文字就多佔約 80 MB，之後都用不到。進階的「額外參數」欄位預設是空的，只會覆蓋它寫到的選項。5 分鐘沒有要求建議時（「設定 → 模型 → 記憶體」），llama-server 會釋放模型佔用的記憶體，下一次要求時再重新載入，約需幾秒。升級時會清掉舊版內建預設參數字串的存檔；你自己輸入的內容會保留。
 - **升級：**已在 Hugging Face 快取（`llama-server -hf` 下載的）裡的模型會繼續使用，不會重複下載。設定裡舊的 Homebrew `llama-server` 路徑會改為使用內建執行環境；你自己選的路徑則保留為自訂執行環境。
 
-### 讓其他 app 使用本機模型（選用，預設關閉）
+### 從外部來源升級
 
-「設定 → 模型 → **其他 app 使用**」可以讓這台 Mac 上的腳本、其他 app、瀏覽器擴充功能和自製網頁透過 OpenAI 相容 API 呼叫 Lint 的本機模型，而 Lint 自己永遠優先。腳本和 app 只需要金鑰；擴充功能和網頁還要另外放行，見下方。
-
-- **網址與金鑰：**`http://127.0.0.1:8001/v1`（API 埠可以改），使用同一處列出的其中一把金鑰，以 `Authorization: Bearer <金鑰>` 或 `X-Api-Key: <金鑰>` 送出。只接受這台 Mac 的連線；`Host` 必須是 `127.0.0.1` 或 `localhost`。
-- **一個 app 一把金鑰：**「**新增 API Key**」用你取的名稱（給哪個 app 或網頁）建立一把新金鑰；「**註銷…**」立刻停用其中一把，只有用它的 app 會失去權限，已經在進行的請求會跑完。每把金鑰都存在鑰匙圈，隨時可以顯示或拷貝。Lint 0.16.0 的那把金鑰會保留，列為「**預設**」。診斷記錄只用 ID 的前幾個字元記下請求用了哪把金鑰，不記名稱，也不記金鑰本身。
-- **路徑：**`POST /v1/chat/completions`、`POST /v1/completions`、`GET /v1/models` 與 `GET /health`。llama-server 的其他路徑（例如 `/props`、`/slots`）都碰不到。
-- **Lint 優先：**模型一次只處理一個請求。Lint 需要時（建議、翻譯、打字時的暖機），其他 app 的請求會立刻被中斷；如果它還沒收到任何回應，Lint 用完後會自動重送，那個 app 只會覺得比較慢。已經開始串流的回答則以錯誤（`preempted_by_lint`）結束。Lint 使用模型時與之後 3 秒內、或你正在打字時，其他請求會等候（最多 8 個、每個最多 2 分鐘），超過時回 `503` 並附 `Retry-After`。
-- **瀏覽器擴充功能：**「**允許瀏覽器擴充功能使用 API**」（預設關閉）會放行 Chrome、Brave、Edge、Firefox 與 Safari 的擴充功能（`chrome-extension://`、`moz-extension://`、`safari-web-extension://`），一樣需要金鑰；擴充功能看得到你瀏覽的網頁，只把金鑰給你信任的擴充功能。
-- **自製網頁：**網頁的網址必須在**「允許的網站」**裡才能使用：預設是這台 Mac 上的網頁（`http://localhost`、`http://127.0.0.1`、`https://localhost`，任何埠）。架在區域網路或自己網域上的網頁，可以加入它的 `http` 或 `https` 網址，例如 `http://192.168.1.5:3000`，或用 `https://*.example.com` 代表 `example.com` 底下的所有子網域（不含 `example.com` 本身）。其他網站一律不能用，本機檔案（`file://`，送出的是 `Origin: null`）也不行。網頁一樣需要金鑰。2026-10-24 與 2026-10-25 實測：Chrome 與 Brave 會讓允許的 `https` 網站使用 API 埠，Chrome 也讓區域網路上的 `http` 網頁使用；Safari 不讓任何 `https` 網頁連到這台 Mac 的 `http` 位址（混合內容限制），所以在 Safari 上 `https` 網頁都無法使用。
-- **只在 Lint 執行且使用本機模型時可用：**使用 Apple Intelligence 或其他來源時回 `503`。開關、新增或註銷金鑰、修改網站都立即生效，不會重新啟動模型。
-- **從舊版 Lint 升級：**直接呼叫 `http://127.0.0.1:8000` 的腳本不再能用，因為 Lint 自己的 llama-server 現在只接受 Lint 的金鑰。請改用 API 埠與它的金鑰。
-- **AI agent：**[docs/LOCAL-API-AGENT-PROMPT.md](docs/LOCAL-API-AGENT-PROMPT.md) 是可以直接交給 AI agent（Claude Code、Codex、Cursor）的英文 prompt，說明怎麼呼叫 API、怎麼等候輪到它，以及怎麼處理錯誤。
-
-```bash
-curl http://127.0.0.1:8001/v1/chat/completions \
-  -H "Authorization: Bearer $LINT_API_KEY" -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello"}]}'
-```
+OpenAI、OpenAI 相容端點（包括 Ollama、LM Studio 和自訂網址）、Anthropic、ChatGPT 登入與 Google Gemini 已停止支援。使用這些來源的安裝會切換至「自動」。「其他 app 使用」和原有的本機 API 也已移除。已安裝模型、寫作記憶與仍支援來源的提示詞可繼續使用。
 
 ### 寫作模式
+
+「設定 → 提示詞」可按 Apple Intelligence 與 Lint 本機 AI，分別覆寫各模式／語氣的完整 System Prompt。編輯來源不會切換模型；「自動」依實際引擎套用。升級時，既有覆寫會一次複製到各來源，恢復某一來源預設不影響其他來源。自訂模式的額外指示仍共用。
 
 任務有文法校對與潤飾、翻譯、自訂 Prompt。校對可選五種語氣：**「保留原語氣」**只改錯，不動你的用字；**「道地」**（預設）也會改寫文法正確、但母語者不會這樣說的英文，並把組得不對的句子理順（主詞說了兩次、子句順序混亂），同時保留你的語氣：問句仍是問句、縮寫或完整形式照原文、俚語與表情符號保留，不加招呼語、委婉語或套語；**「正式」**、**「輕鬆」**、**「簡潔」**則改寫成那種風格。翻譯可選保留原語氣、正式、輕鬆、簡潔。每個任務各自記住自己的語氣，自訂 Prompt 不套用語氣。例如 “Kindly revert back to me at the earliest.” 在「道地」下會變成 “Please get back to me as soon as possible.”。「道地」「正式」「輕鬆」「簡潔」也接受中文或其他語言：會先理解文字的意思，再用英語母語者會說的方式寫出來，輸出一律是英文，例如「抱歉，這個需求我們這季排不進去，下季再評估看看。」會變成 “Sorry, we can't fit this request into this quarter. Let's reassess it next quarter.”。中文或日文、韓文、泰文等有自己文字的語言夾雜英文時，要整段寫成英文（預設），還是保留那個語言、只改英文，可在設定 → 一般選擇；越南文、印尼文等用拉丁字母的語言夾英文時一律寫成英文。「道地」的答案語氣跑掉時會重試一次；重試後只剩語氣略有不同時，會附上提醒顯示，自己加進太多新字則保留原文。英文裡夾著的其他語言文字（例如韓文的檔名或品名）會原樣保留。結果和原文相同時，Lint 會明確告知；如果用的是「保留原語氣」，還會提供改用「道地」的選項。取代原文之前請先看過結果：本機的小型模型有時會把本來就很道地的句子改寫，風格也可能偏離原意。Apple Intelligence 有時會回覆中文原文而不是改寫它，所以在「自動」模式下，從中文或其他語言寫成英文時，只要本機模型已經裝好就會改用本機模型。「保留原語氣」只處理英文：完全沒有英文、或用拉丁字母寫的其他語言（例如越南文、印尼文）不會送去校對，翻譯則是把英文翻成翻譯語言。
 
@@ -339,6 +304,8 @@ swift test
 ```
 
 測試不會下載模型。`LINT_LIVE_DOWNLOAD=1 swift test --filter LiveModelDownloadTests` 會另外從 Hugging Face 下載一個 1.2 MB 的公開檔案，用真實服務檢查轉址與續傳。
+
+另有手動啟用的[執行環境評估工具](Tools/RuntimeBenchmark/README.md)，以相同寫作案例比較固定版本的 llama.cpp 與 MLX Swift 配置。模型、測量與複核報告均留在 `.build/runtime-study/`；MLX 不加入 App 依賴。
 
 ### 授權
 

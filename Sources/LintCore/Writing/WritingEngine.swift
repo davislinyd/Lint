@@ -89,6 +89,14 @@ public enum WritingEngineRouter {
 /// The one-time choice of engine for this version. Deterministic: it reads only stored settings,
 /// never whether Apple Intelligence happens to be available at the moment it runs.
 public enum WritingEngineMigration {
+    /// Older provider names are used only to recognize saved preferences during upgrade.
+    public static func replacingRetiredProvider(_ storedProvider: String?) -> ProviderKind? {
+        switch storedProvider {
+        case "openai", "openaiCompatible", "anthropic", "gemini", "chatgptAccount": .automatic
+        default: nil
+        }
+    }
+
     /// What a genuinely new install starts with. Still Lint's local AI: Apple Intelligence becomes
     /// the default only after the Apple vs Gemma evaluation has been reviewed (`docs/APPLE-INTELLIGENCE.md`).
     /// Changing it affects new installs only.

@@ -14,3 +14,4 @@ dist/
 HANDOFF.md
 docs/DEVLOG.md
 .octopulse
+.playwright-mcp/

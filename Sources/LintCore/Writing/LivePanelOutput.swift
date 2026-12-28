@@ -5,12 +5,10 @@ public enum LivePanelOutput {
     /// How long typing has to stop before a request goes out; every key starts the wait again.
     public static let pause: Duration = .milliseconds(600)
 
-    /// Only engines that cost nothing per request. Another one would be paid at every pause in typing,
-    /// as with the gloss under a suggestion (`FloatingPanelViewModel.translateEditedResult`).
+    /// All supported sources run on device and allow live output.
     public static func isAvailable(for provider: ProviderKind) -> Bool {
         switch provider {
         case .automatic, .appleIntelligence, .localLlama: true
-        default: false
         }
     }
 

@@ -6,8 +6,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let app: AppModel
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
-    private var pollTask: Task<Void, Never>?
-    private var wasStreaming = false
     /// The menu's first row, kept so its title follows a download while the menu is open.
     private weak var statusRow: NSMenuItem?
     /// The CPU and memory rows, kept so they follow the readings while the menu is open.
@@ -17,9 +15,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var usageTask: Task<Void, Never>?
     /// The previous reading per process: CPU use is the time it got between two readings.
     private var lastSamples: [pid_t: ProcessResourceSample] = [:]
-    /// A server Lint attached to instead of launching, looked up once each time the menu opens.
-    private var attachedServerPID: Int32?
-
     init(app: AppModel) {
         self.app = app
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -37,9 +32,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         // A reading from the last time the menu was open would average the CPU over all that time.
         lastSamples = [:]
-        attachedServerPID = nil
         rebuild()
-        lookUpAttachedServer()
         if app.localModelActivity != nil {
             Task { await app.localAI.refreshServerActivity() }
         }
@@ -65,7 +58,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             lintUsageRow?.title = String(localized: "Lint：CPU \(lint.cpu)・記憶體 \(lint.memory)")
         }
         guard let modelUsageRow else { return }
-        if let pid = LocalLlamaServerManager.shared.runningPID ?? attachedServerPID, let model = usage(of: pid) {
+        if let pid = LocalLlamaServerManager.shared.runningPID, let model = usage(of: pid) {
             modelUsageRow.title = String(localized: "AI 模型：CPU \(model.cpu)・記憶體 \(model.memory)")
         } else {
             modelUsageRow.title = String(localized: "AI 模型：未執行")
@@ -86,26 +79,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         )
     }
 
-    /// The server requests go to when Lint did not launch it (one started in Terminal, or left running
-    /// by an earlier Lint): found by its port, off the main thread since that runs `lsof`.
-    private func lookUpAttachedServer() {
-        guard modelUsageRow != nil, LocalLlamaServerManager.shared.runningPID == nil,
-              case .running = app.localAI.serverStatus
-        else { return }
-        let port = app.localAI.configuration.port
-        Task { [weak self] in
-            let pid = await Task.detached { LocalLlamaServerManager.listeningPIDs(on: port).first }.value
-            self?.attachedServerPID = pid
-            self?.refreshUsage()
-        }
-    }
-
-    /// Keeps the icon, its tooltip and the menu's first row in step with the local model. While the
-    /// requests go to it, the server is asked every 5 s (it says nothing by itself when its model falls
-    /// asleep or wakes up), and once more as soon as a request ends.
+    /// The coordinator tracks the child and its idle deadline, including background inference.
     private func observeLocalModel() {
-        let (activity, rowTitle, streaming) = withObservationTracking {
-            (app.localModelActivity, statusRowTitle, app.panel.viewModel.isStreaming)
+        let (activity, rowTitle) = withObservationTracking {
+            (app.localModelActivity, statusRowTitle)
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeLocalModel() }
         }
@@ -113,25 +90,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         button.image = StatusBarIcon.image(activity: activity)
         button.toolTip = activity.map(\.toolTip) ?? "Lint"
-
-        guard activity != nil else {
-            pollTask?.cancel()
-            pollTask = nil
-            return
-        }
-        if wasStreaming, !streaming {
-            Task { await app.localAI.refreshServerActivity() }
-        }
-        wasStreaming = streaming
-        if pollTask == nil {
-            pollTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let localAI = self?.app.localAI else { return }
-                    await localAI.refreshServerActivity()
-                    try? await Task.sleep(for: .seconds(5))
-                }
-            }
-        }
     }
 
     @objc private func runCapture() {
@@ -287,10 +245,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             start.target = self
             start.isEnabled = !busy && localAI.runtimeReady && localAI.modelReady
             submenu.addItem(start)
-        case .starting, .running:
+        case .starting, .running, .stopping:
             let stop = NSMenuItem(title: String(localized: "停止服務"), action: #selector(stopServer), keyEquivalent: "")
             stop.target = self
-            stop.isEnabled = !localAI.isRestarting
+            stop.isEnabled = !localAI.isRestarting && localAI.serverStatus != .stopping
             submenu.addItem(stop)
         }
         let restart = NSMenuItem(title: String(localized: "重新啟動服務"), action: #selector(restartServer), keyEquivalent: "")
@@ -390,14 +348,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 menu.addItem(file)
                 modelFileRow = file
             }
-            if case .listening = app.localAPI.state {
-                let waiting = app.modelGate.waitingCount
-                let title = waiting > 0
-                    ? String(localized: "其他 app：開啟（\(waiting) 個等候中）") : String(localized: "其他 app：開啟")
-                let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                row.isEnabled = false
-                menu.addItem(row)
-            }
         }
         refreshUsage()
 
@@ -439,6 +389,7 @@ private extension LocalModelActivity {
         case .running: String(localized: "運作中")
         case .idle: String(localized: "閒置中")
         case .restarting: String(localized: "重啟中")
+        case .stopping: String(localized: "停止中…")
         case .failed: String(localized: "失敗")
         case .downloading(let state): Self.downloadTitle(state)
         }

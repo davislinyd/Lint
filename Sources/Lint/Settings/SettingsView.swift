@@ -66,10 +66,6 @@ struct SettingsView: View {
         }
         .modifier(HideWindowToolbar())
         .frame(minWidth: 680, minHeight: 460)
-        .onAppear {
-            app.settings.refreshKeyStatus()
-            ChatGPTSessionStore.shared.refresh()
-        }
     }
 
     @ViewBuilder
